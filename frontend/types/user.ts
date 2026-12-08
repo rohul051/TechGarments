@@ -62,10 +62,33 @@ export interface AdminProfileDetails {
   theme?: BuyerTheme;
 }
 
+export type AdminCurrency = 'USD' | 'EUR' | 'GBP' | 'BDT';
+export type AdminIncoterm = 'FOB' | 'CIF' | 'EXW' | 'DDP' | 'CNF';
+export type AdminPaymentTerm = '30_70_BL' | 'LC_SIGHT' | 'TT_NET_30' | '50_50_PRE_SHIP';
+
 export interface AdminPlatformSettings {
-  commissionRate: number;
-  autoVerifyCompleteFactories: boolean;
-  defaultCurrency: 'USD' | 'EUR' | 'GBP';
+  // Marketplace & RFQ Rules
+  minOrderQuantityFloor: number;
+  maxQuotesPerRfq: number;
+  rfqValidityDays: number;
+  requireTechPackOnRfq: boolean;
+  requireVerifiedFactoriesToQuote: boolean;
+  autoCloseExpiredRfqs: boolean;
   maintenanceBanner: string;
+
+  // Compliance & Verification
+  autoVerifyCompleteFactories: boolean;
+  requireAuditBeforeListing: boolean;
+  verificationSlaHours: number;
+  requiredCertifications: string[];
+
+  // Currency & Payment Terms
+  commissionRate: number;
+  defaultCurrency: AdminCurrency;
+  supportedIncoterms: AdminIncoterm[];
+  defaultPaymentTerms: AdminPaymentTerm;
+  escrowSampleHoldDays: number;
+  requireEscrowOnFirstOrder: boolean;
+
   updatedAt?: string;
 }

@@ -19,8 +19,7 @@ import {
   FileCheck2,
 } from "lucide-react";
 import { logout } from "@/lib/auth";
-import { formatAdminRoleLabel } from "@/lib/adminSettings";
-import { useCurrentUser } from "@/lib/useCurrentUser";
+import { formatAdminRoleLabel, getAdminAvatarInitials } from "@/lib/adminSettings";
 import { useAdminData } from "./AdminDataContext";
 
 interface AdminHeaderProps {
@@ -30,9 +29,9 @@ interface AdminHeaderProps {
 export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const currentUser = useCurrentUser();
   const {
     hasMounted,
+    adminProfile,
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -42,6 +41,12 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
     quotes,
     orders,
   } = useAdminData();
+
+  const displayName = hasMounted ? adminProfile.fullName : "Super Administrator";
+  const displayEmail = hasMounted ? adminProfile.email : "admin@techgarments.com";
+  const displayRole = hasMounted ? adminProfile.adminRole : "SUPER_ADMIN";
+  const displayPhoto = hasMounted ? adminProfile.photoURL?.trim() || "" : "";
+  const avatarInitials = getAdminAvatarInitials(displayName, "SA");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -293,26 +298,25 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
             className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 transition-colors text-left"
           >
             <div
-              suppressHydrationWarning
               className="flex items-center justify-center w-8 h-8 rounded-full bg-[#102B46] text-white font-bold text-xs shrink-0 shadow-xs overflow-hidden"
             >
-              {hasMounted && currentUser?.photoURL ? (
+              {displayPhoto ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={currentUser.photoURL}
-                  alt={currentUser.fullName || "Admin"}
+                  src={displayPhoto}
+                  alt={displayName || "Admin"}
                   className="w-full h-full object-cover"
                 />
               ) : (
-                currentUser?.fullName?.charAt(0).toUpperCase() || "A"
+                avatarInitials
               )}
             </div>
             <div className="hidden sm:block">
-              <span suppressHydrationWarning className="block text-xs font-semibold text-slate-800 leading-tight">
-                {currentUser?.fullName || "Admin"}
+              <span className="block text-xs font-semibold text-slate-800 leading-tight">
+                {displayName || "Super Administrator"}
               </span>
-              <span suppressHydrationWarning className="block text-[10px] text-slate-500">
-                {hasMounted ? formatAdminRoleLabel(currentUser?.adminRole) : "Super Admin"}
+              <span className="block text-[10px] text-slate-500">
+                {formatAdminRoleLabel(displayRole)}
               </span>
             </div>
           </button>
@@ -320,33 +324,43 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
           {profileDropdownOpen && (
             <div className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-xl z-50 py-1.5 animate-in fade-in zoom-in-95 duration-150 admin-dropdown-menu">
               <div className="px-4 py-2.5 border-b border-slate-100">
-                <p suppressHydrationWarning className="text-xs font-semibold text-slate-900">
-                  {currentUser?.fullName || "Administrator"}
+                <p className="text-xs font-semibold text-slate-900">
+                  {displayName || "Super Administrator"}
                 </p>
-                <p suppressHydrationWarning className="text-[11px] text-slate-500 truncate">
-                  {currentUser?.email || "admin@techgarments.com"}
+                <p className="text-[11px] text-slate-500 truncate">
+                  {displayEmail || "admin@techgarments.com"}
                 </p>
-                <span suppressHydrationWarning className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-100 rounded">
-                  <Shield className="w-2.5 h-2.5" /> {currentUser?.adminRole || "SUPER_ADMIN"}
+                <span className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-100 rounded">
+                  <Shield className="w-2.5 h-2.5" /> {displayRole || "SUPER_ADMIN"}
                 </span>
               </div>
 
               <div className="py-1">
                 <Link
-                  href="/admin/settings#admin-profile-settings"
-                  onClick={() => setProfileDropdownOpen(false)}
+                  href="/admin/settings#profile-security"
+                  onClick={() => {
+                    setProfileDropdownOpen(false);
+                    if (window.location.pathname === "/admin/settings") {
+                      window.location.hash = "profile-security";
+                    }
+                  }}
                   className="flex items-center gap-2.5 px-4 py-2 text-xs text-slate-700 hover:bg-slate-50 transition-colors"
                 >
                   <User className="w-4 h-4 text-slate-400" />
-                  <span>Admin Profile</span>
+                  <span>Admin Profile &amp; Security</span>
                 </Link>
                 <Link
-                  href="/admin/settings#admin-platform-settings"
-                  onClick={() => setProfileDropdownOpen(false)}
+                  href="/admin/settings#marketplace-rfq"
+                  onClick={() => {
+                    setProfileDropdownOpen(false);
+                    if (window.location.pathname === "/admin/settings") {
+                      window.location.hash = "marketplace-rfq";
+                    }
+                  }}
                   className="flex items-center gap-2.5 px-4 py-2 text-xs text-slate-700 hover:bg-slate-50 transition-colors"
                 >
                   <Settings className="w-4 h-4 text-slate-400" />
-                  <span>Platform Configuration</span>
+                  <span>Marketplace &amp; B2B Rules</span>
                 </Link>
                 <Link
                   href="/"

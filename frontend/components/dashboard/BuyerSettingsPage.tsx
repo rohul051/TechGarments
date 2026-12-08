@@ -240,7 +240,7 @@ export function BuyerSettingsPage({
         <form className="buyer-settings-form" onSubmit={handleSaveProfile} noValidate>
           <div className="request-form-grid">
             <label className="workspace-field">
-              <span>Full Name (Rename) *</span>
+              <span>Full Name *</span>
               <div className="buyer-input-icon">
                 <UserRound size={15} />
                 <input

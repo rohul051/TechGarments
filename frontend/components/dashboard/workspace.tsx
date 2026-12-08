@@ -3973,7 +3973,7 @@ export function DashboardWorkspace({
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={avatarUrl} alt={displayName} className="user-avatar-img" />
                 ) : (
-                  initials(displayName || "Alex Morgan")
+                  initials(displayName || (role === "buyer" ? "Alex Morgan" : "Samira Rahman"))
                 )}
               </span>
               <ChevronDown size={14} />

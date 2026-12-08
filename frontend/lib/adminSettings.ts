@@ -1,6 +1,9 @@
 import type { AccountRecord } from "./auth";
 import { loadSavedWorkspaceTheme } from "./buyerSettings";
 import type {
+  AdminCurrency,
+  AdminIncoterm,
+  AdminPaymentTerm,
   AdminPlatformSettings,
   AdminProfileDetails,
   AdminRole,
@@ -19,16 +22,113 @@ export const ADMIN_ROLE_OPTIONS: { value: AdminRole; label: string }[] = [
   { value: "SUPPORT_ADMIN", label: "Support Admin" },
 ];
 
+export const GARMENT_CERTIFICATION_OPTIONS = [
+  "OEKO-TEX Standard 100",
+  "GOTS",
+  "BSCI / amfori",
+  "WRAP",
+  "ISO 9001",
+  "Accord / RSC Safety",
+  "ZDHC",
+  "GRS Recycled",
+] as const;
+
+export const INCOTERM_OPTIONS: { value: AdminIncoterm; label: string }[] = [
+  { value: "FOB", label: "FOB (Free On Board)" },
+  { value: "CIF", label: "CIF (Cost, Insurance & Freight)" },
+  { value: "EXW", label: "EXW (Ex Works)" },
+  { value: "DDP", label: "DDP (Delivered Duty Paid)" },
+  { value: "CNF", label: "CNF (Cost & Freight)" },
+];
+
+export const CURRENCY_OPTIONS: { value: AdminCurrency; symbol: string; label: string }[] = [
+  { value: "USD", symbol: "$", label: "USD — US Dollar ($)" },
+  { value: "EUR", symbol: "€", label: "EUR — Euro (€)" },
+  { value: "GBP", symbol: "£", label: "GBP — British Pound (£)" },
+  { value: "BDT", symbol: "৳", label: "BDT — Bangladeshi Taka (৳)" },
+];
+
+export const PAYMENT_TERMS_OPTIONS: { value: AdminPaymentTerm; label: string }[] = [
+  { value: "30_70_BL", label: "30% Deposit / 70% Against B/L" },
+  { value: "LC_SIGHT", label: "Irrevocable L/C at Sight" },
+  { value: "TT_NET_30", label: "100% T/T Net 30 Days" },
+  { value: "50_50_PRE_SHIP", label: "50% Deposit / 50% Pre-Shipment" },
+];
+
 export const DEFAULT_ADMIN_PLATFORM_SETTINGS: AdminPlatformSettings = {
-  commissionRate: 5,
-  autoVerifyCompleteFactories: false,
-  defaultCurrency: "USD",
+  minOrderQuantityFloor: 100,
+  maxQuotesPerRfq: 8,
+  rfqValidityDays: 14,
+  requireTechPackOnRfq: false,
+  requireVerifiedFactoriesToQuote: false,
+  autoCloseExpiredRfqs: true,
   maintenanceBanner: "",
+
+  autoVerifyCompleteFactories: false,
+  requireAuditBeforeListing: true,
+  verificationSlaHours: 48,
+  requiredCertifications: ["OEKO-TEX Standard 100", "BSCI / amfori", "ISO 9001"],
+
+  commissionRate: 5,
+  defaultCurrency: "USD",
+  supportedIncoterms: ["FOB", "CIF"],
+  defaultPaymentTerms: "30_70_BL",
+  escrowSampleHoldDays: 7,
+  requireEscrowOnFirstOrder: true,
 };
 
 export function formatAdminRoleLabel(role?: AdminRole): string {
   const found = ADMIN_ROLE_OPTIONS.find((item) => item.value === role);
   return found ? found.label : "Super Admin";
+}
+
+export function getAdminAvatarInitials(name?: string, fallback = "SA"): string {
+  const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return fallback;
+  return parts.slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+}
+
+export function getCurrencySymbol(currency?: AdminCurrency): string {
+  return CURRENCY_OPTIONS.find((c) => c.value === currency)?.symbol ?? "$";
+}
+
+export function formatPaymentTermsLabel(term?: AdminPaymentTerm): string {
+  return (
+    PAYMENT_TERMS_OPTIONS.find((p) => p.value === term)?.label ??
+    "30% Deposit / 70% Against B/L"
+  );
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number, decimals = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) return fallback;
+  const factor = 10 ** decimals;
+  return Math.round(num * factor) / factor;
+}
+
+function normalizeCurrency(value: unknown): AdminCurrency {
+  return value === "EUR" || value === "GBP" || value === "BDT" ? value : "USD";
+}
+
+function normalizePaymentTerms(value: unknown): AdminPaymentTerm {
+  return value === "LC_SIGHT" || value === "TT_NET_30" || value === "50_50_PRE_SHIP"
+    ? value
+    : "30_70_BL";
+}
+
+function normalizeIncoterms(value: unknown): AdminIncoterm[] {
+  const validSet = new Set<AdminIncoterm>(["FOB", "CIF", "EXW", "DDP", "CNF"]);
+  if (!Array.isArray(value)) return [...DEFAULT_ADMIN_PLATFORM_SETTINGS.supportedIncoterms];
+  const filtered = value.filter((item): item is AdminIncoterm =>
+    typeof item === "string" && validSet.has(item as AdminIncoterm),
+  );
+  return filtered.length > 0 ? Array.from(new Set(filtered)) : [...DEFAULT_ADMIN_PLATFORM_SETTINGS.supportedIncoterms];
+}
+
+function normalizeCertifications(value: unknown): string[] {
+  if (!Array.isArray(value)) return [...DEFAULT_ADMIN_PLATFORM_SETTINGS.requiredCertifications];
+  const filtered = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  return Array.from(new Set(filtered));
 }
 
 export function loadAdminPlatformSettings(): AdminPlatformSettings {
@@ -37,22 +137,69 @@ export function loadAdminPlatformSettings(): AdminPlatformSettings {
     const raw = localStorage.getItem(ADMIN_PLATFORM_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_ADMIN_PLATFORM_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AdminPlatformSettings>;
-    const rawCommission = Number(parsed.commissionRate);
-    const commissionRate =
-      Number.isFinite(rawCommission) && rawCommission >= 0 && rawCommission <= 35
-        ? Math.round(rawCommission * 10) / 10
-        : DEFAULT_ADMIN_PLATFORM_SETTINGS.commissionRate;
-    const defaultCurrency =
-      parsed.defaultCurrency === "EUR" || parsed.defaultCurrency === "GBP"
-        ? parsed.defaultCurrency
-        : "USD";
 
     return {
-      commissionRate,
-      autoVerifyCompleteFactories: Boolean(parsed.autoVerifyCompleteFactories),
-      defaultCurrency,
+      minOrderQuantityFloor: clampNumber(
+        parsed.minOrderQuantityFloor,
+        1,
+        100_000,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.minOrderQuantityFloor,
+      ),
+      maxQuotesPerRfq: clampNumber(
+        parsed.maxQuotesPerRfq,
+        1,
+        50,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.maxQuotesPerRfq,
+      ),
+      rfqValidityDays: clampNumber(
+        parsed.rfqValidityDays,
+        1,
+        180,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.rfqValidityDays,
+      ),
+      requireTechPackOnRfq: Boolean(parsed.requireTechPackOnRfq),
+      requireVerifiedFactoriesToQuote: Boolean(parsed.requireVerifiedFactoriesToQuote),
+      autoCloseExpiredRfqs:
+        typeof parsed.autoCloseExpiredRfqs === "boolean"
+          ? parsed.autoCloseExpiredRfqs
+          : DEFAULT_ADMIN_PLATFORM_SETTINGS.autoCloseExpiredRfqs,
       maintenanceBanner:
         typeof parsed.maintenanceBanner === "string" ? parsed.maintenanceBanner : "",
+
+      autoVerifyCompleteFactories: Boolean(parsed.autoVerifyCompleteFactories),
+      requireAuditBeforeListing:
+        typeof parsed.requireAuditBeforeListing === "boolean"
+          ? parsed.requireAuditBeforeListing
+          : DEFAULT_ADMIN_PLATFORM_SETTINGS.requireAuditBeforeListing,
+      verificationSlaHours: clampNumber(
+        parsed.verificationSlaHours,
+        1,
+        336,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.verificationSlaHours,
+      ),
+      requiredCertifications: normalizeCertifications(parsed.requiredCertifications),
+
+      commissionRate: clampNumber(
+        parsed.commissionRate,
+        0,
+        35,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.commissionRate,
+        1,
+      ),
+      defaultCurrency: normalizeCurrency(parsed.defaultCurrency),
+      supportedIncoterms: normalizeIncoterms(parsed.supportedIncoterms),
+      defaultPaymentTerms: normalizePaymentTerms(parsed.defaultPaymentTerms),
+      escrowSampleHoldDays: clampNumber(
+        parsed.escrowSampleHoldDays,
+        0,
+        60,
+        DEFAULT_ADMIN_PLATFORM_SETTINGS.escrowSampleHoldDays,
+      ),
+      requireEscrowOnFirstOrder:
+        typeof parsed.requireEscrowOnFirstOrder === "boolean"
+          ? parsed.requireEscrowOnFirstOrder
+          : DEFAULT_ADMIN_PLATFORM_SETTINGS.requireEscrowOnFirstOrder,
+
       ...(typeof parsed.updatedAt === "string" ? { updatedAt: parsed.updatedAt } : {}),
     };
   } catch {
@@ -64,16 +211,57 @@ export function saveAdminPlatformSettings(
   next: AdminPlatformSettings,
 ): AdminPlatformSettings {
   const sanitized: AdminPlatformSettings = {
-    commissionRate:
-      Number.isFinite(next.commissionRate) && next.commissionRate >= 0 && next.commissionRate <= 35
-        ? Math.round(next.commissionRate * 10) / 10
-        : DEFAULT_ADMIN_PLATFORM_SETTINGS.commissionRate,
-    autoVerifyCompleteFactories: Boolean(next.autoVerifyCompleteFactories),
-    defaultCurrency:
-      next.defaultCurrency === "EUR" || next.defaultCurrency === "GBP"
-        ? next.defaultCurrency
-        : "USD",
+    minOrderQuantityFloor: clampNumber(
+      next.minOrderQuantityFloor,
+      1,
+      100_000,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.minOrderQuantityFloor,
+    ),
+    maxQuotesPerRfq: clampNumber(
+      next.maxQuotesPerRfq,
+      1,
+      50,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.maxQuotesPerRfq,
+    ),
+    rfqValidityDays: clampNumber(
+      next.rfqValidityDays,
+      1,
+      180,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.rfqValidityDays,
+    ),
+    requireTechPackOnRfq: Boolean(next.requireTechPackOnRfq),
+    requireVerifiedFactoriesToQuote: Boolean(next.requireVerifiedFactoriesToQuote),
+    autoCloseExpiredRfqs: Boolean(next.autoCloseExpiredRfqs),
     maintenanceBanner: next.maintenanceBanner.trim(),
+
+    autoVerifyCompleteFactories: Boolean(next.autoVerifyCompleteFactories),
+    requireAuditBeforeListing: Boolean(next.requireAuditBeforeListing),
+    verificationSlaHours: clampNumber(
+      next.verificationSlaHours,
+      1,
+      336,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.verificationSlaHours,
+    ),
+    requiredCertifications: normalizeCertifications(next.requiredCertifications),
+
+    commissionRate: clampNumber(
+      next.commissionRate,
+      0,
+      35,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.commissionRate,
+      1,
+    ),
+    defaultCurrency: normalizeCurrency(next.defaultCurrency),
+    supportedIncoterms: normalizeIncoterms(next.supportedIncoterms),
+    defaultPaymentTerms: normalizePaymentTerms(next.defaultPaymentTerms),
+    escrowSampleHoldDays: clampNumber(
+      next.escrowSampleHoldDays,
+      0,
+      60,
+      DEFAULT_ADMIN_PLATFORM_SETTINGS.escrowSampleHoldDays,
+    ),
+    requireEscrowOnFirstOrder: Boolean(next.requireEscrowOnFirstOrder),
+
     updatedAt: new Date().toISOString(),
   };
 

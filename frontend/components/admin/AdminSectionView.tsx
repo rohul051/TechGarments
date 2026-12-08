@@ -15,11 +15,12 @@ import {
   ShoppingBag,
   Users,
 } from "lucide-react";
+import { formatPaymentTermsLabel, getCurrencySymbol } from "@/lib/adminSettings";
 import { useAdminData } from "./AdminDataContext";
 import { AnalyticsCharts } from "./AnalyticsCharts";
 import { RecentActivity } from "./RecentActivity";
 import { AdminSettingsPage } from "./AdminSettingsPage";
-import { adminNavigationMeta } from "@/lib/adminNavigation";
+import { adminSectionRoutesMeta } from "@/lib/adminNavigation";
 
 export function AdminSectionView({ section }: { section: string }) {
   const {
@@ -31,6 +32,7 @@ export function AdminSectionView({ section }: { section: string }) {
     orders,
     notifications,
     totalOrderValue,
+    platformSettings,
     toggleFactoryVerification,
     markNotificationRead,
     markAllNotificationsRead,
@@ -39,7 +41,7 @@ export function AdminSectionView({ section }: { section: string }) {
   } = useAdminData();
 
   const [queryText, setQueryText] = useState("");
-  const navMeta = adminNavigationMeta.find((item) => item.id === section);
+  const navMeta = adminSectionRoutesMeta.find((item) => item.id === section);
   const title = navMeta?.label || "Administration Section";
   const q = queryText.trim().toLowerCase();
 
@@ -94,7 +96,8 @@ export function AdminSectionView({ section }: { section: string }) {
             </h2>
             <span className="text-xs text-slate-500">
               {factories.filter((f) => f.verified).length} verified ·{" "}
-              {factories.reduce((s, f) => s + f.monthlyCapacity, 0).toLocaleString()} pcs/mo total
+              {factories.reduce((s, f) => s + f.monthlyCapacity, 0).toLocaleString()} pcs/mo total ·{" "}
+              {platformSettings.verificationSlaHours}h SLA ({platformSettings.requiredCertifications.length} certs)
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -235,11 +238,15 @@ export function AdminSectionView({ section }: { section: string }) {
 
       {section === "rfqs" && (
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
               <FileText className="w-4 h-4 text-[#16A36A]" />
               Buyer Production Requests / RFQs ({rfqs.length})
             </h2>
+            <span className="text-xs text-slate-500">
+              Min MOQ: {platformSettings.minOrderQuantityFloor.toLocaleString()} pcs · Max{" "}
+              {platformSettings.maxQuotesPerRfq} quotes · {platformSettings.rfqValidityDays}d window
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -261,7 +268,14 @@ export function AdminSectionView({ section }: { section: string }) {
                       <td className="px-5 py-3.5 font-mono text-[11px] font-semibold text-[#102B46]">{rfq.id}</td>
                       <td className="px-5 py-3.5 font-semibold text-slate-800">{rfq.title}</td>
                       <td className="px-5 py-3.5 text-slate-600">{rfq.buyerName}</td>
-                      <td className="px-5 py-3.5 text-slate-700">{rfq.quantityText}</td>
+                      <td className="px-5 py-3.5 text-slate-700">
+                        <div>{rfq.quantityText}</div>
+                        {rfq.quantityNum > 0 && rfq.quantityNum < platformSettings.minOrderQuantityFloor && (
+                          <span className="inline-block mt-0.5 text-[10px] font-semibold text-amber-700">
+                            Below {platformSettings.minOrderQuantityFloor} MOQ floor
+                          </span>
+                        )}
+                      </td>
                       <td className="px-5 py-3.5 text-slate-600">{rfq.deadline}</td>
                       <td className="px-5 py-3.5">
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
@@ -356,13 +370,15 @@ export function AdminSectionView({ section }: { section: string }) {
         section === "shipments" ||
         section === "payments") && (
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-[#16A36A]" />
               Platform Orders &amp; Value ({orders.length})
             </h2>
             <span className="text-xs font-semibold text-[#16A36A]">
-              Total Active Value: ${totalOrderValue.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+              Total Active Value: {getCurrencySymbol(platformSettings.defaultCurrency)}
+              {totalOrderValue.toLocaleString("en-US", { maximumFractionDigits: 2 })} ({platformSettings.commissionRate}% fee ·{" "}
+              {formatPaymentTermsLabel(platformSettings.defaultPaymentTerms)})
             </span>
           </div>
           <div className="overflow-x-auto">

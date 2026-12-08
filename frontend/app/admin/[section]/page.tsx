@@ -1,9 +1,9 @@
 import { Suspense } from "react";
 import { AdminSectionView } from "@/components/admin/AdminSectionView";
-import { adminNavigationMeta } from "@/lib/adminNavigation";
+import { adminSectionRoutesMeta } from "@/lib/adminNavigation";
 
 export function generateStaticParams() {
-  return adminNavigationMeta
+  return adminSectionRoutesMeta
     .filter((item) => item.id !== "overview")
     .map((item) => ({ section: item.id }));
 }

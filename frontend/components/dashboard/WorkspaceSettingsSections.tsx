@@ -92,7 +92,7 @@ export function ThemeSettingsSection({
     <section id={sectionId} className="workspace-panel buyer-settings-panel">
       <div className="buyer-settings-panel-header">
         <div>
-          <span className="workspace-eyebrow">{stepLabel}</span>
+          {stepLabel && <span className="workspace-eyebrow">{stepLabel}</span>}
           <h3>Appearance &amp; Theme Mode</h3>
           <p>Choose how your {surfaceLabel} looks. Changes apply instantly across your {roleLower} workspace.</p>
         </div>
@@ -302,7 +302,7 @@ export function AccountSettingsSection({
       <section id={sectionId} className="workspace-panel buyer-settings-panel">
         <div className="buyer-settings-panel-header">
           <div>
-            <span className="workspace-eyebrow">{stepLabel}</span>
+            {stepLabel && <span className="workspace-eyebrow">{stepLabel}</span>}
             <h3>Password, Recovery &amp; Account Lifecycle</h3>
             <p>Update your login password, trigger a Firebase reset email, or reset and delete your {roleLabel} account.</p>
           </div>

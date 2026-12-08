@@ -24,6 +24,7 @@ import {
   ADMIN_SETTINGS_EVENT,
   buildAdminProfile,
   DEFAULT_ADMIN_PLATFORM_SETTINGS,
+  getCurrencySymbol,
   loadAdminPlatformSettings,
   saveAdminPlatformSettings,
 } from "@/lib/adminSettings";
@@ -286,10 +287,10 @@ function formatRelativeTime(isoOrDate: string): string {
   return `${diffDays}d ago`;
 }
 
-function formatCurrencyCompact(value: number): string {
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`;
-  if (value >= 10_000) return `$${(value / 1_000).toFixed(1)}k`;
-  return `$${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+function formatCurrencyCompact(value: number, symbol = "$"): string {
+  if (value >= 1_000_000) return `${symbol}${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 10_000) return `${symbol}${(value / 1_000).toFixed(1)}k`;
+  return `${symbol}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
 const AdminDataContext = createContext<AdminDataContextValue | null>(null);
@@ -1120,10 +1121,14 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
       {
         id: "platform-gmt",
         title: "Platform Order Value",
-        value: formatCurrencyCompact(totalOrderValue),
+        value: formatCurrencyCompact(
+          totalOrderValue,
+          getCurrencySymbol(platformSettings.defaultCurrency),
+        ),
         numericValue: totalOrderValue,
-        comparisonText: `Est. ${platformSettings.commissionRate}% fee: ${formatCurrencyCompact(
+        comparisonText: `Est. ${platformSettings.commissionRate}% fee (${platformSettings.defaultCurrency}): ${formatCurrencyCompact(
           Math.round(totalOrderValue * (platformSettings.commissionRate / 100)),
+          getCurrencySymbol(platformSettings.defaultCurrency),
         )}`,
         trend: totalOrderValue > 0 ? "up" : "neutral",
         trendPercent: `${orders.filter((o) => o.status !== "CANCELLED").length} orders`,

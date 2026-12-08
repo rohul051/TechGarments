@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -20,11 +21,11 @@ import {
   Star,
   Bot,
   BarChart3,
-  Bell,
   Users,
   History,
   Settings,
   LogOut,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Shirt,
@@ -33,9 +34,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { logout } from "@/lib/auth";
-import { formatAdminRoleLabel } from "@/lib/adminSettings";
-import { useCurrentUser } from "@/lib/useCurrentUser";
-import { adminNavigationMeta, type AdminNavMeta } from "@/lib/adminNavigation";
+import { formatAdminRoleLabel, getAdminAvatarInitials } from "@/lib/adminSettings";
+import {
+  ADMIN_NAV_SECTIONS,
+  adminNavigationMeta,
+  type AdminNavMeta,
+  type AdminNavSectionId,
+} from "@/lib/adminNavigation";
 import { useAdminData } from "./AdminDataContext";
 
 export interface NavItemConfig extends AdminNavMeta {
@@ -60,7 +65,6 @@ const ADMIN_NAV_ICONS: Record<string, LucideIcon> = {
   reviews: Star,
   "ai-monitoring": Bot,
   analytics: BarChart3,
-  notifications: Bell,
   administrators: Users,
   "audit-logs": History,
   settings: Settings,
@@ -86,8 +90,20 @@ export function AdminSidebar({
 }: AdminSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const currentUser = useCurrentUser();
-  const { sidebarBadges, hasMounted } = useAdminData();
+  const { sidebarBadges, hasMounted, adminProfile } = useAdminData();
+  const [collapsedSections, setCollapsedSections] = useState<Partial<Record<AdminNavSectionId, boolean>>>({});
+
+  const displayName = hasMounted ? adminProfile.fullName : "Super Administrator";
+  const displayRole = hasMounted ? adminProfile.adminRole : "SUPER_ADMIN";
+  const displayPhoto = hasMounted ? adminProfile.photoURL?.trim() || "" : "";
+  const avatarInitials = getAdminAvatarInitials(displayName, "SA");
+
+  const toggleSection = (sectionId: AdminNavSectionId) => {
+    setCollapsedSections((prev) => ({
+      ...prev,
+      [sectionId]: !prev[sectionId],
+    }));
+  };
 
   const handleLogout = () => {
     logout();
@@ -155,51 +171,81 @@ export function AdminSidebar({
           </button>
         </div>
 
-        {/* Navigation Items (Scrollable) */}
-        <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-1 custom-scrollbar">
-          {adminNavigationItems.map((item) => {
-            const Icon = item.icon;
-            const badge = sidebarBadges[item.id] ?? item.badge;
-            const isActive =
-              pathname === item.href ||
-              (item.href !== "/admin/dashboard" && pathname.startsWith(item.href));
+        {/* Navigation Items (Grouped & Scrollable) */}
+        <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-4 custom-scrollbar">
+          {ADMIN_NAV_SECTIONS.map((group, groupIndex) => {
+            const sectionItems = adminNavigationItems.filter(
+              (item) => item.section === group.id,
+            );
+            const isSectionCollapsed = Boolean(collapsedSections[group.id]);
 
             return (
-              <Link
-                key={item.id}
-                href={item.href}
-                onClick={onCloseMobile}
-                title={collapsed ? item.label : undefined}
-                className={`relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 ${isActive
-                  ? "bg-[#16A36A] text-white font-semibold shadow-sm"
-                  : "text-slate-300 hover:bg-[#1A3E61] hover:text-white"
-                  } ${collapsed ? "justify-center px-0" : ""}`}
-              >
-                <Icon
-                  className={`shrink-0 ${isActive ? "text-white" : "text-slate-300 group-hover:text-white"
-                    } ${collapsed ? "w-5 h-5" : "w-4 h-4"}`}
-                />
-
-                {!collapsed && (
-                  <>
-                    <span className="flex-1 truncate">{item.label}</span>
-                    {badge !== undefined && (
-                      <span
-                        className={`px-1.5 py-0.5 text-[11px] font-bold rounded-full ${item.badgeTone === "danger"
-                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                          : item.badgeTone === "warning"
-                            ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                            : item.badgeTone === "success"
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                              : "bg-[#1A3E61] text-slate-200"
-                          }`}
-                      >
-                        {badge}
-                      </span>
+              <div key={group.id} className="space-y-1">
+                {collapsed ? (
+                  groupIndex > 0 && <div className="my-2 border-t border-[#1A3E61]" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(group.id)}
+                    aria-expanded={!isSectionCollapsed}
+                    className="w-full flex items-center justify-between px-3 py-1 text-[10px] font-bold tracking-[0.12em] uppercase text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <span>{group.label}</span>
+                    {isSectionCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
                     )}
-                  </>
+                  </button>
                 )}
-              </Link>
+
+                {(collapsed || !isSectionCollapsed) &&
+                  sectionItems.map((item) => {
+                    const Icon = item.icon;
+                    const badge = sidebarBadges[item.id] ?? item.badge;
+                    const isActive =
+                      pathname === item.href ||
+                      (item.href !== "/admin/dashboard" && pathname.startsWith(item.href));
+
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.href}
+                        onClick={onCloseMobile}
+                        title={collapsed ? item.label : undefined}
+                        className={`relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 ${isActive
+                          ? "bg-[#16A36A] text-white font-semibold shadow-sm"
+                          : "text-slate-300 hover:bg-[#1A3E61] hover:text-white"
+                          } ${collapsed ? "justify-center px-0" : ""}`}
+                      >
+                        <Icon
+                          className={`shrink-0 ${isActive ? "text-white" : "text-slate-300 group-hover:text-white"
+                            } ${collapsed ? "w-5 h-5" : "w-4 h-4"}`}
+                        />
+
+                        {!collapsed && (
+                          <>
+                            <span className="flex-1 truncate">{item.label}</span>
+                            {badge !== undefined && (
+                              <span
+                                className={`px-1.5 py-0.5 text-[11px] font-bold rounded-full ${item.badgeTone === "danger"
+                                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                  : item.badgeTone === "warning"
+                                    ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                    : item.badgeTone === "success"
+                                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                      : "bg-[#1A3E61] text-slate-200"
+                                  }`}
+                              >
+                                {badge}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </Link>
+                    );
+                  })}
+              </div>
             );
           })}
         </nav>
@@ -211,29 +257,28 @@ export function AdminSidebar({
               }`}
           >
             <div
-              suppressHydrationWarning
               className="relative flex items-center justify-center w-9 h-9 rounded-full bg-gradient-to-tr from-[#16A36A] to-emerald-400 text-white font-bold text-xs shrink-0 shadow-inner overflow-visible"
             >
-              {hasMounted && currentUser?.photoURL ? (
+              {displayPhoto ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={currentUser.photoURL}
-                  alt={currentUser.fullName || "Admin"}
+                  src={displayPhoto}
+                  alt={displayName || "Admin"}
                   className="w-9 h-9 rounded-full object-cover"
                 />
               ) : (
-                currentUser?.fullName?.charAt(0).toUpperCase() || "A"
+                avatarInitials
               )}
               <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-[#102B46] rounded-full" />
             </div>
 
             {!collapsed && (
               <div className="flex-1 min-w-0">
-                <p suppressHydrationWarning className="text-xs font-semibold text-white truncate">
-                  {currentUser?.fullName || "Administrator"}
+                <p className="text-xs font-semibold text-white truncate">
+                  {displayName || "Super Administrator"}
                 </p>
-                <span suppressHydrationWarning className="inline-block px-1.5 py-0.2 text-[10px] font-medium text-emerald-300 bg-emerald-950/60 rounded">
-                  {hasMounted ? formatAdminRoleLabel(currentUser?.adminRole) : "Super Admin"}
+                <span className="inline-block px-1.5 py-0.2 text-[10px] font-medium text-emerald-300 bg-emerald-950/60 rounded">
+                  {formatAdminRoleLabel(displayRole)}
                 </span>
               </div>
             )}

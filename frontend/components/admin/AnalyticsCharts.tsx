@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { TrendingUp, Download } from "lucide-react";
+import { getCurrencySymbol } from "@/lib/adminSettings";
 import { useAdminData } from "./AdminDataContext";
 
 export function AnalyticsCharts() {
@@ -12,6 +13,7 @@ export function AnalyticsCharts() {
     orders,
     factories,
     totalOrderValue,
+    platformSettings,
   } = useAdminData();
 
   const [timeframe, setTimeframe] = useState<"7D" | "30D" | "90D" | "1Y">("1Y");
@@ -41,10 +43,13 @@ export function AnalyticsCharts() {
   const activeOrderCount = orders.filter((o) => o.status !== "CANCELLED").length;
   const confirmedCount = orders.filter((o) => o.status === "CONFIRMED").length;
   const pendingVerifications = factories.filter((f) => !f.verified).length;
-  const estimatedFees = Math.round(totalOrderValue * 0.05);
+  const commissionRate = platformSettings.commissionRate ?? 5;
+  const currencyCode = platformSettings.defaultCurrency ?? "USD";
+  const currencySymbol = getCurrencySymbol(currencyCode);
+  const estimatedFees = Math.round(totalOrderValue * (commissionRate / 100));
 
   const handleExportCSV = () => {
-    const headers = "Month,Volume_USD_Thousands,Estimated_Platform_Fee_USD_Thousands,Orders_Count\n";
+    const headers = `Month,Volume_${currencyCode}_Thousands,Estimated_Platform_Fee_${currencyCode}_Thousands,Orders_Count\n`;
     const rows = transactionTrend
       .map((d) => `${d.month},${d.volume},${d.revenue},${d.ordersCount}`)
       .join("\n");
@@ -86,7 +91,7 @@ export function AnalyticsCharts() {
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                Order Volume ($)
+                Order Volume ({currencySymbol})
               </button>
               <button
                 onClick={() => setActiveDataset("revenue")}
@@ -96,7 +101,7 @@ export function AnalyticsCharts() {
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                Est. Platform Fees (5%)
+                Est. Platform Fees ({commissionRate}%)
               </button>
             </div>
 
@@ -130,7 +135,7 @@ export function AnalyticsCharts() {
         <div className="pt-6">
           <div className="flex items-baseline gap-3 mb-4">
             <span className="text-3xl font-extrabold text-[#102B46]">
-              ${(activeDataset === "volume" ? totalOrderValue : estimatedFees).toLocaleString("en-US", {
+              {currencySymbol}{(activeDataset === "volume" ? totalOrderValue : estimatedFees).toLocaleString("en-US", {
                 maximumFractionDigits: 0,
               })}
             </span>
@@ -186,7 +191,7 @@ export function AnalyticsCharts() {
                       textAnchor="middle"
                       className="text-[11px] font-bold fill-[#102B46] opacity-0 group-hover:opacity-100 transition-opacity"
                     >
-                      ${val}k
+                      {currencySymbol}{val}k
                     </text>
                   </g>
                 );
