@@ -1919,7 +1919,7 @@ a {
   position: fixed;
   z-index: 20;
   inset: 0 auto 0 0;
-  width: 252px;
+  width: 266px;
   height: 100vh;
   height: 100dvh;
   max-height: 100dvh;
@@ -1937,7 +1937,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px 14px;
+  padding: 0 6px 10px;
 }
 
 .workspace-brand {
@@ -1999,12 +1999,12 @@ a {
 
 .workspace-switch {
   flex-shrink: 0;
-  min-height: 52px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 2px 15px;
-  padding: 8px 9px;
+  margin: 0 2px 11px;
+  padding: 6px 9px;
   border: 1px solid #e9efed;
   border-radius: 10px;
   background: #fbfcfc;
@@ -2060,9 +2060,9 @@ a {
 
 .sidebar-label {
   flex-shrink: 0;
-  padding: 0 12px 7px;
+  padding: 0 10px 5px;
   color: #a4afb3;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 750;
   letter-spacing: 1.2px;
 }
@@ -2074,11 +2074,10 @@ a {
   flex-direction: column;
   gap: 2px;
   margin: 0 -14px;
-  padding: 2px 8px 12px 14px;
+  padding: 2px 10px 10px 14px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
 }
@@ -2112,21 +2111,28 @@ a {
 .sidebar-link {
   position: relative;
   flex-shrink: 0;
-  min-height: 36px;
+  min-height: 34px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 6px 11px;
+  gap: 10px;
+  padding: 5px 10px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: #72828d;
   text-align: left;
   font-family: inherit;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 550;
   cursor: pointer;
   transition: color 140ms ease, background 140ms ease;
+}
+
+.sidebar-link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-link > svg {
@@ -2178,7 +2184,7 @@ a {
 .sidebar-bottom {
   flex-shrink: 0;
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid #edf2f3;
 }
 
@@ -2187,20 +2193,20 @@ a {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  margin: 0 2px 8px;
-  padding: 10px 11px;
+  margin: 0 2px 6px;
+  padding: 9px 11px;
   border: 1px solid #e9efed;
   border-radius: 10px;
   background: #fafcfb;
 }
 
 .help-card > span {
-  width: 27px;
-  height: 27px;
+  width: 24px;
+  height: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 9px;
+  margin-bottom: 6px;
   border-radius: 8px;
   background: #e8f4f0;
   color: #298277;
@@ -2208,33 +2214,33 @@ a {
 
 .help-card b {
   color: #405766;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .help-card small {
-  margin-top: 4px;
+  margin-top: 2px;
   color: #93a0a5;
-  font-size: 14px;
+  font-size: 12.5px;
 }
 
 .help-card button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 9px;
+  margin-top: 6px;
   padding: 0;
   border: 0;
   background: transparent;
   color: #178078;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .logout-link {
   width: 100%;
-  margin-bottom: 9px;
+  margin-bottom: 6px;
 }
 
 .logout-link:hover,
@@ -2246,7 +2252,7 @@ a {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 12px 7px 4px;
+  padding: 8px 6px 2px;
   border-top: 1px solid #edf0f0;
 }
 
@@ -2295,8 +2301,8 @@ a {
 
 .workspace-main {
   min-width: 0;
-  width: calc(100% - 252px);
-  margin-left: 252px;
+  width: calc(100% - 266px);
+  margin-left: 266px;
 }
 
 .workspace-topbar {
@@ -2370,13 +2376,13 @@ a {
 
 .topbar-icon {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #728692;
   cursor: pointer;
@@ -2388,15 +2394,37 @@ a {
   color: #168a83;
 }
 
-.topbar-icon > i {
+.topbar-badge {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border: 1px solid #fff;
-  border-radius: 50%;
-  background: #df896c;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 750;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(225, 29, 72, 0.28);
+}
+
+.notification-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notification-mark-read {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #16a36a !important;
 }
 
 .topbar-divider {
@@ -2420,6 +2448,7 @@ a {
 
 .notification-popover {
   position: absolute;
+  z-index: 40;
   top: 53px;
   right: 75px;
   width: 310px;
@@ -5536,12 +5565,12 @@ a {
 
 @media (max-width: 1160px) {
   .workspace-sidebar {
-    width: 220px;
+    width: 244px;
   }
 
   .workspace-main {
-    width: calc(100% - 220px);
-    margin-left: 220px;
+    width: calc(100% - 244px);
+    margin-left: 244px;
   }
 
   .workspace-content {
@@ -8363,6 +8392,10 @@ a {
 .dashboard-workspace.workspace-theme-dark .icon-quiet:hover {
   background: #1b2f44;
   color: #2dd4bf;
+}
+
+.dashboard-workspace.workspace-theme-dark .topbar-badge {
+  border-color: #111f2e;
 }
 
 .dashboard-workspace.workspace-theme-dark .buyer-settings-nav a,

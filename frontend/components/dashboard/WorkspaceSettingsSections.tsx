@@ -32,7 +32,7 @@ export const WORKSPACE_THEME_CHOICES: {
   {
     id: "default",
     label: "Default",
-    description: "Classic Threadline slate canvas with signature teal accents.",
+    description: "Classic TechGarments slate canvas with signature teal accents.",
     swatchBg: "#f7f9fa",
     swatchCard: "#ffffff",
     swatchAccent: "#168a83",

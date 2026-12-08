@@ -347,12 +347,12 @@ const buyerNav: NavItem[] = [
 const factoryNav: NavItem[] = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Factory Profile", icon: Factory },
-  { label: "Manufacturing Capabilities", icon: SlidersHorizontal },
+  { label: "Capabilities", icon: SlidersHorizontal },
   { label: "Available Capacity", icon: Gauge },
-  { label: "Production Requests", icon: ClipboardList },
+  { label: "Buyer Requests", icon: ClipboardList },
   { label: "Received Orders", icon: Package },
   { label: "My Quotations", icon: FileText },
-  { label: "Production Management", icon: Activity },
+  { label: "Production", icon: Activity },
   { label: "Messages", icon: MessageSquare },
   { label: "Reviews & Ratings", icon: Star },
   { label: "Verification Documents", icon: ShieldCheck },
@@ -1147,7 +1147,7 @@ function BuyerOverview({
       </div>
       <div className="workspace-stats">{liveBuyerStats.map((stat) => <StatCard key={stat.label} stat={stat} />)}</div>
       <section className="workspace-section">
-        <SectionHeading eyebrow="DISCOVER MANUFACTURERS" title="Registered factory profiles" description="Explore manufacturing profiles registered on GarmentConnect." action="Explore all factories" onAction={() => onNavigate("Find Factories")} />
+        <SectionHeading eyebrow="DISCOVER MANUFACTURERS" title="Registered factory profiles" description="Explore manufacturing profiles registered on TechGarments." action="Explore all factories" onAction={() => onNavigate("Find Factories")} />
         {factoryDirectoryError && <p className="factory-directory-notice" role="status">{factoryDirectoryError}</p>}
         <div className="factory-card-grid">
           {factories.slice(0, 3).map((factory) => (
@@ -1343,7 +1343,7 @@ function FactoryOverview({
           <div className="capacity-months"><span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span><span>Jul</span><span>Aug</span><span>Sep</span><span>Oct</span><span>Nov</span><span>Dec</span></div>
         </section>
         <section className="workspace-panel opportunity-panel">
-          <SectionHeading eyebrow="AI OPPORTUNITY MATCHING" title="Made for your capabilities" action="See all" onAction={() => onNavigate("Production Requests")} />
+          <SectionHeading eyebrow="AI OPPORTUNITY MATCHING" title="Made for your capabilities" action="See all" onAction={() => onNavigate("Buyer Requests")} />
           <p className="panel-helper">Buyer requests matched to your production profile.</p>
           {opportunities.slice(0, 2).map((request) => {
             const matchingOrder = orders.find((order) => order.requestId === request.id && order.status !== "CANCELLED");
@@ -1399,7 +1399,7 @@ function FactoryOverview({
         )}
       </section>
       <section className="workspace-panel">
-        <SectionHeading title="New buyer requests" description="Recent opportunities looking for a manufacturing partner." action="View all requests" onAction={() => onNavigate("Production Requests")} />
+        <SectionHeading title="New buyer requests" description="Recent opportunities looking for a manufacturing partner." action="View all requests" onAction={() => onNavigate("Buyer Requests")} />
         {requestFeedError && <div className="request-storage-notice" role="status">{requestFeedError}</div>}
         <BuyerRequestTable rows={opportunities} onView={onViewOpportunity} onQuote={onQuoteOpportunity} />
       </section>
@@ -2325,7 +2325,7 @@ function CapacityManagement({
       {editing && <div className="capacity-edit workspace-panel"><label className="workspace-field"><span>Monthly capacity (pieces)</span><input type="number" min={booked} value={input} onChange={(event) => setInput(event.target.value)} /></label><button className="workspace-primary-button" disabled={saving} onClick={() => void saveUpdatedCapacity()}>{saving ? "Saving..." : <>Save capacity <Check size={15} /></>}</button><button className="cancel-button" disabled={saving} onClick={() => setEditing(false)}>Cancel</button></div>}
       <div className="workspace-two-col capacity-detail-grid">
         <section className="workspace-panel">
-          <SectionHeading title="Product-wise capacity" description="Monthly capacity and confirmed orders broken down by product category." action="Edit products" onAction={() => onNavigate("Manufacturing Capabilities")} />
+          <SectionHeading title="Product-wise capacity" description="Monthly capacity and confirmed orders broken down by product category." action="Edit products" onAction={() => onNavigate("Capabilities")} />
           {productLines.map((line) => (
             <div className="capacity-line" key={line.name}>
               <div>
@@ -3043,7 +3043,7 @@ function BuyerGenericPage({
       />
     );
   }
-  return <UtilityPage page={page} onContact={onContact} />;
+  return <UtilityPage page={page} role="buyer" onContact={onContact} quotes={quotes} orders={orders} />;
 }
 
 function FactoryGenericPage({
@@ -3092,16 +3092,16 @@ function FactoryGenericPage({
     return <FactoryProfile profile={factoryProfile} onSave={onSaveFactoryProfile} />;
   }
   if (page === "Available Capacity") return <CapacityManagement onContact={onContact} onNavigate={onNavigate} factoryProfile={factoryProfile} orders={orders} onSaveFactoryProfile={onSaveFactoryProfile} />;
-  if (page === "Production Requests") return <FactoryRequests onViewOpportunity={onViewOpportunity} onQuoteOpportunity={onQuoteOpportunity} requests={requests} requestFeedError={requestFeedError} />;
+  if (page === "Buyer Requests") return <FactoryRequests onViewOpportunity={onViewOpportunity} onQuoteOpportunity={onQuoteOpportunity} requests={requests} requestFeedError={requestFeedError} />;
   if (page === "Received Orders") return <OrdersPage factory onContact={onContact} orders={orders} onConfirmOrder={onConfirmOrder} feedError={orderFeedError} />;
   if (page === "My Quotations") return <FactoryQuotations onContact={onContact} quotes={quotes} orders={orders} quoteFeedError={quoteFeedError} />;
-  if (page === "Manufacturing Capabilities") {
+  if (page === "Capabilities") {
     if (!factoryProfile || !onSaveFactoryProfile) {
       return <EmptyState title="Factory profile unavailable" description="Your factory capabilities could not be loaded." action="Contact support" onAction={() => onContact("Contact support")} />;
     }
     return <CapabilitiesPage profile={factoryProfile} onSave={onSaveFactoryProfile} />;
   }
-  if (page === "Production Management") return <ProductionManagement onContact={onContact} />;
+  if (page === "Production") return <ProductionManagement onContact={onContact} />;
   if (page === "Settings" && factoryProfile && onSaveFactoryProfile && onChangeFactoryTheme && onResetFactoryAccount && onDeleteFactoryAccount) {
     return (
       <FactorySettingsPage
@@ -3114,7 +3114,7 @@ function FactoryGenericPage({
       />
     );
   }
-  return <UtilityPage page={page} onContact={onContact} />;
+  return <UtilityPage page={page} role="factory" onContact={onContact} requests={requests} orders={orders} />;
 }
 
 function CapabilitiesPage({
@@ -3197,8 +3197,32 @@ function ProductionManagement({ onContact }: { onContact: (title: string) => voi
   );
 }
 
-function UtilityPage({ page, onContact }: { page: string; onContact: (title: string) => void }) {
-  if (page === "Messages") return <MessagesPage onContact={onContact} />;
+function UtilityPage({
+  page,
+  role,
+  onContact,
+  requests = [],
+  quotes = [],
+  orders = [],
+}: {
+  page: string;
+  role: DashboardRole;
+  onContact: (title: string) => void;
+  requests?: FactoryOpportunity[];
+  quotes?: StoredQuote[];
+  orders?: DashboardOrder[];
+}) {
+  if (page === "Messages") {
+    return (
+      <MessagesPage
+        role={role}
+        onContact={onContact}
+        requests={requests}
+        quotes={quotes}
+        orders={orders}
+      />
+    );
+  }
   if (page === "Company Profile") return <CompanyProfile onContact={onContact} />;
   if (page === "Reviews & Ratings") return <ReviewsPage />;
   if (page === "Verification Documents") return <DocumentsPage onContact={onContact} />;
@@ -3215,18 +3239,452 @@ function CompanyProfile({ onContact }: { onContact: (title: string) => void }) {
   );
 }
 
-function MessagesPage({ onContact }: { onContact: (title: string) => void }) {
-  const [selected, setSelected] = useState(0);
-  const [message, setMessage] = useState("");
-  const conversations = [
-    { name: "Evergreen Apparel Ltd.", subject: "Re: Organic cotton tee production", time: "10:42 AM", unread: true, color: "mint" },
-    { name: "Meridian Garments", subject: "Updated quotation for your RFQ", time: "Yesterday", unread: true, color: "blue" },
-    { name: "Thread & Loom Works", subject: "Sample approval and next steps", time: "Nov 09", unread: false, color: "amber" },
+type ChatMessage = {
+  id: string;
+  sender: "me" | "them";
+  text: string;
+  time: string;
+};
+
+type ChatConversation = {
+  name: string;
+  partnerRoleLabel: string;
+  subject: string;
+  time: string;
+  unread: boolean;
+  color: string;
+  messages: ChatMessage[];
+};
+
+function buildRoleConversations(
+  role: DashboardRole,
+  requests: FactoryOpportunity[],
+  quotes: StoredQuote[],
+  orders: DashboardOrder[],
+): ChatConversation[] {
+  if (role === "factory") {
+    const baseBuyers: ChatConversation[] = [
+      {
+        name: "My Brand",
+        partnerRoleLabel: "Buyer · Clothing Brand",
+        subject: "Re: Crewneck tee production quote",
+        time: "10:42 AM",
+        unread: true,
+        color: "mint",
+        messages: [
+          {
+            id: "mb-1",
+            sender: "them",
+            text: "Hi team! We reviewed your quotation for Organic Crewneck Tees and want to finalize Pantone colorways and 220 GSM fabric swatches before issuing the PO.",
+            time: "10:24 AM",
+          },
+          {
+            id: "mb-2",
+            sender: "me",
+            text: "Thanks for reaching out! Lab dips for Midnight Navy and Heather Grey are ready — should we courier the swatches this week?",
+            time: "10:31 AM",
+          },
+          {
+            id: "mb-3",
+            sender: "them",
+            text: "Yes please, share the tracking number here once dispatched so our merchandiser can confirm.",
+            time: "10:42 AM",
+          },
+        ],
+      },
+      {
+        name: "Zap Shop",
+        partnerRoleLabel: "Buyer · Streetwear Retail",
+        subject: "Question on MOQ & hoodie delivery lead time",
+        time: "Yesterday",
+        unread: true,
+        color: "blue",
+        messages: [
+          {
+            id: "zs-1",
+            sender: "them",
+            text: "Hello! Can your sewing lines accommodate 2,500 heavyweight fleece hoodies with puff-print chest branding for our Q1 drop?",
+            time: "Yesterday",
+          },
+          {
+            id: "zs-2",
+            sender: "me",
+            text: "Yes, we have two fleece lines opening up next month and can hit a 35-day production lead time after PP sample approval.",
+            time: "Yesterday",
+          },
+          {
+            id: "zs-3",
+            sender: "them",
+            text: "Great — we'll share our updated tech pack and grading sheet tonight.",
+            time: "Yesterday",
+          },
+        ],
+      },
+      {
+        name: "Nexar",
+        partnerRoleLabel: "Buyer · Apparel Importer",
+        subject: "PO & 30% escrow deposit confirmation",
+        time: "Nov 09",
+        unread: false,
+        color: "amber",
+        messages: [
+          {
+            id: "nx-1",
+            sender: "them",
+            text: "Hi, we approved the pre-production fit sample measurements and initiated the 30% escrow deposit via TechGarments.",
+            time: "Nov 09",
+          },
+          {
+            id: "nx-2",
+            sender: "me",
+            text: "Received, thank you! We are locking in fabric knitting and will post inline milestones under Production.",
+            time: "Nov 09",
+          },
+        ],
+      },
+    ];
+
+    const knownNames = new Set(baseBuyers.map((c) => c.name.toLowerCase()));
+    const liveBuyers: ChatConversation[] = [];
+    const liveColors = ["mint", "blue", "amber"];
+
+    for (const order of orders) {
+      const buyerName = order.buyerName?.trim();
+      if (!buyerName || buyerName === "Buyer" || buyerName === "Brand Buyer") continue;
+      if (knownNames.has(buyerName.toLowerCase())) continue;
+      knownNames.add(buyerName.toLowerCase());
+      liveBuyers.push({
+        name: buyerName,
+        partnerRoleLabel: "Buyer · Active Order",
+        subject: `Order milestone update · ${order.product}`,
+        time: "Recently",
+        unread: true,
+        color: liveColors[liveBuyers.length % liveColors.length],
+        messages: [
+          {
+            id: `ord-${order.id}-1`,
+            sender: "them",
+            text: `Hi team, checking on the cutting and sewing schedule for ${order.product} (${order.quantity}).`,
+            time: "Earlier today",
+          },
+          {
+            id: `ord-${order.id}-2`,
+            sender: "me",
+            text: "Everything is on schedule — we'll upload inline QC photos before packing begins.",
+            time: "Earlier today",
+          },
+        ],
+      });
+    }
+
+    for (const req of requests) {
+      const buyerName = req.buyer?.trim();
+      if (!buyerName || buyerName === "Buyer" || buyerName === "Brand Buyer") continue;
+      if (knownNames.has(buyerName.toLowerCase())) continue;
+      knownNames.add(buyerName.toLowerCase());
+      liveBuyers.push({
+        name: buyerName,
+        partnerRoleLabel: `Buyer · ${req.location || "RFQ Inquiry"}`,
+        subject: `RFQ inquiry · ${req.product}`,
+        time: "New RFQ",
+        unread: true,
+        color: liveColors[liveBuyers.length % liveColors.length],
+        messages: [
+          {
+            id: `req-${req.id}-1`,
+            sender: "them",
+            text: `Hi! We submitted an RFQ for ${req.product} (${req.quantity}). Could you confirm your earliest production slot and sample lead time?`,
+            time: "New RFQ",
+          },
+        ],
+      });
+    }
+
+    return [...liveBuyers.slice(0, 2), ...baseBuyers];
+  }
+
+  const baseFactories: ChatConversation[] = [
+    {
+      name: "Evergreen Apparel Ltd.",
+      partnerRoleLabel: "Factory · Dhaka, Bangladesh",
+      subject: "Re: Organic cotton tee production",
+      time: "10:42 AM",
+      unread: true,
+      color: "mint",
+      messages: [
+        {
+          id: "ea-1",
+          sender: "them",
+          text: "Hi! We reviewed the tech pack and can confirm we can meet the requested delivery date. We'll send the updated sample photos shortly.",
+          time: "10:24 AM",
+        },
+        {
+          id: "ea-2",
+          sender: "me",
+          text: "That sounds great, thank you! Please include a close-up of the fabric texture if possible.",
+          time: "10:31 AM",
+        },
+        {
+          id: "ea-3",
+          sender: "them",
+          text: "Absolutely — we'll share those this afternoon.",
+          time: "10:42 AM",
+        },
+      ],
+    },
+    {
+      name: "Meridian Garments",
+      partnerRoleLabel: "Factory · Gazipur, Bangladesh",
+      subject: "Updated quotation for your RFQ",
+      time: "Yesterday",
+      unread: true,
+      color: "blue",
+      messages: [
+        {
+          id: "mg-1",
+          sender: "them",
+          text: "Hello! We revised our quotation for Classic Pique Polos to $5.65/pc for 3,000 units with a 42-day production lead time.",
+          time: "Yesterday",
+        },
+        {
+          id: "mg-2",
+          sender: "me",
+          text: "Thanks! Can you confirm 30% deposit and 70% against B/L escrow terms?",
+          time: "Yesterday",
+        },
+        {
+          id: "mg-3",
+          sender: "them",
+          text: "Yes, confirmed — milestone terms are locked into the updated quote.",
+          time: "Yesterday",
+        },
+      ],
+    },
+    {
+      name: "Thread & Loom Works",
+      partnerRoleLabel: "Factory · Narayanganj, Bangladesh",
+      subject: "Sample approval and next steps",
+      time: "Nov 09",
+      unread: false,
+      color: "amber",
+      messages: [
+        {
+          id: "tl-1",
+          sender: "them",
+          text: "Pre-production sample passed internal fit measurements and shipped via DHL Express.",
+          time: "Nov 09",
+        },
+        {
+          id: "tl-2",
+          sender: "me",
+          text: "Received and approved — please proceed with bulk fabric booking.",
+          time: "Nov 09",
+        },
+      ],
+    },
   ];
+
+  const knownFactories = new Set(baseFactories.map((c) => c.name.toLowerCase()));
+  const liveFactories: ChatConversation[] = [];
+  for (const quote of quotes) {
+    const factoryName = quote.factoryName?.trim();
+    if (!factoryName || knownFactories.has(factoryName.toLowerCase())) continue;
+    knownFactories.add(factoryName.toLowerCase());
+    liveFactories.push({
+      name: factoryName,
+      partnerRoleLabel: `Factory · ${quote.factoryLocation || "Verified Partner"}`,
+      subject: `Quotation for ${quote.product}`,
+      time: "New quote",
+      unread: true,
+      color: "mint",
+      messages: [
+        {
+          id: `qt-${quote.id}-1`,
+          sender: "them",
+          text: `Hello! We sent a quotation for ${quote.product} at $${quote.pricePerUnit}/unit (${quote.leadTime} lead time). Let us know if you'd like fabric swatches.`,
+          time: "Recent",
+        },
+      ],
+    });
+  }
+
+  return [...liveFactories.slice(0, 2), ...baseFactories];
+}
+
+const GREETING_NAME_PREFIXES = new Set([
+  "md", "md.", "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "miss",
+  "dr", "dr.", "prof", "prof.", "eng", "engr", "engr.",
+]);
+
+function getGreetingDisplayName(rawName: string, fallback: string): string {
+  const parts = rawName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return fallback;
+  if (parts.length > 1 && GREETING_NAME_PREFIXES.has(parts[0].toLowerCase())) {
+    const candidate = parts.find((part, index) => index > 0 && part.replace(/\./g, "").length > 1);
+    if (candidate) return candidate;
+    return parts.slice(0, 2).join(" ");
+  }
+  return parts[0];
+}
+
+function MessagesPage({
+  role,
+  onContact,
+  requests,
+  quotes,
+  orders,
+}: {
+  role: DashboardRole;
+  onContact: (title: string) => void;
+  requests: FactoryOpportunity[];
+  quotes: StoredQuote[];
+  orders: DashboardOrder[];
+}) {
+  const conversations = buildRoleConversations(role, requests, quotes, orders);
+  const [selectedName, setSelectedName] = useState<string>(() => conversations[0]?.name ?? "");
+  const [message, setMessage] = useState("");
+  const [sentReplies, setSentReplies] = useState<Record<string, ChatMessage[]>>({});
+  const [readNames, setReadNames] = useState<string[]>([]);
+
+  const activeConversation =
+    conversations.find((item) => item.name === selectedName) ?? conversations[0];
+  const activeReplies = activeConversation
+    ? [...activeConversation.messages, ...(sentReplies[activeConversation.name] ?? [])]
+    : [];
+
+  function selectConversation(name: string) {
+    setSelectedName(name);
+    setReadNames((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  }
+
+  function handleSendMessage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = message.trim();
+    if (!trimmed || !activeConversation) return;
+    const timestamp = new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const nextMsg: ChatMessage = {
+      id: `local-${Date.now()}`,
+      sender: "me",
+      text: trimmed,
+      time: timestamp,
+    };
+    setSentReplies((prev) => ({
+      ...prev,
+      [activeConversation.name]: [...(prev[activeConversation.name] ?? []), nextMsg],
+    }));
+    setMessage("");
+  }
+
+  if (!activeConversation) {
+    return (
+      <EmptyState
+        title="No messages yet"
+        description={
+          role === "factory"
+            ? "Buyer inquiries and RFQ conversations will appear here."
+            : "Factory conversations and quotation updates will appear here."
+        }
+        action="Back to overview"
+        onAction={() => onContact("Overview")}
+      />
+    );
+  }
+
   return (
     <>
-      <SectionHeading eyebrow="STAY IN THE LOOP" title="Messages" description="Keep every production conversation in one place." />
-      <div className="messages-layout workspace-panel"><div className="conversation-list">{conversations.map((conversation, index) => <button className={`conversation-preview ${selected === index ? "conversation-selected" : ""}`} onClick={() => setSelected(index)} key={conversation.name}><span className={`quote-avatar avatar-${conversation.color}`}>{initials(conversation.name)}</span><span><b>{conversation.name}</b><small>{conversation.subject}</small></span><span className="conversation-time">{conversation.time}{conversation.unread && <i />}</span></button>)}</div><div className="conversation-thread"><div className="thread-header"><span className="quote-avatar">{initials(conversations[selected].name)}</span><span><b>{conversations[selected].name}</b><small><span className="online-dot" /> Online now</small></span><button className="icon-quiet" onClick={() => onContact("Conversation details")}><MoreHorizontal size={19} /></button></div><div className="thread-date">{`TODAY, ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" }).toUpperCase()}`}</div><div className="message-bubble received">Hi Alex! We reviewed the tech pack and can confirm we can meet the requested delivery date. We&apos;ll send the updated sample photos shortly.<small>10:24 AM</small></div><div className="message-bubble sent">That sounds great, thank you! Please include a close-up of the fabric texture if possible.<small>10:31 AM <Check size={11} /></small></div><div className="message-bubble received">Absolutely — we&apos;ll share those this afternoon.</div><form className="message-composer" onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onContact("Message sent"); setMessage(""); } }}><input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a message..." /><button aria-label="Send message" type="submit"><Send size={16} /></button></form></div></div>
+      <SectionHeading
+        eyebrow="STAY IN THE LOOP"
+        title="Messages"
+        description={
+          role === "factory"
+            ? "Keep every buyer inquiry and production thread in one place."
+            : "Keep every factory conversation and quotation thread in one place."
+        }
+      />
+      <div className="messages-layout workspace-panel">
+        <div className="conversation-list">
+          {conversations.map((conversation) => {
+            const isSelected = conversation.name === activeConversation.name;
+            const isUnread = conversation.unread && !readNames.includes(conversation.name) && !isSelected;
+            const customReplies = sentReplies[conversation.name];
+            const previewText = customReplies?.length
+              ? `You: ${customReplies[customReplies.length - 1].text}`
+              : conversation.subject;
+            return (
+              <button
+                type="button"
+                className={`conversation-preview ${isSelected ? "conversation-selected" : ""}`}
+                onClick={() => selectConversation(conversation.name)}
+                key={conversation.name}
+              >
+                <span className={`quote-avatar avatar-${conversation.color}`}>{initials(conversation.name)}</span>
+                <span>
+                  <b>{conversation.name}</b>
+                  <small>{previewText}</small>
+                </span>
+                <span className="conversation-time">
+                  {conversation.time}
+                  {isUnread && <i />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="conversation-thread">
+          <div className="thread-header">
+            <span className={`quote-avatar avatar-${activeConversation.color}`}>
+              {initials(activeConversation.name)}
+            </span>
+            <span>
+              <b>{activeConversation.name}</b>
+              <small>
+                <span className="online-dot" /> Online now · {activeConversation.partnerRoleLabel}
+              </small>
+            </span>
+            <button
+              type="button"
+              className="icon-quiet"
+              onClick={() => onContact(`Conversation with ${activeConversation.name}`)}
+              aria-label="Conversation options"
+            >
+              <MoreHorizontal size={19} />
+            </button>
+          </div>
+          <div className="thread-date">
+            {`TODAY, ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" }).toUpperCase()}`}
+          </div>
+          {activeReplies.map((item) => (
+            <div
+              key={item.id}
+              className={`message-bubble ${item.sender === "me" ? "sent" : "received"}`}
+            >
+              {item.text}
+              <small>
+                {item.time}
+                {item.sender === "me" && (
+                  <>
+                    {" "}
+                    <Check size={11} />
+                  </>
+                )}
+              </small>
+            </div>
+          ))}
+          <form className="message-composer" onSubmit={handleSendMessage}>
+            <input
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+              placeholder={`Reply to ${activeConversation.name}...`}
+            />
+            <button aria-label="Send message" type="submit">
+              <Send size={16} />
+            </button>
+          </form>
+        </div>
+      </div>
     </>
   );
 }
@@ -3293,6 +3751,9 @@ export function DashboardWorkspace({
   const [factoriesLoading, setFactoriesLoading] = useState(role === "buyer");
   const [factoryDirectoryError, setFactoryDirectoryError] = useState("");
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notificationsRead, setNotificationsRead] = useState(false);
+  const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
+  const notificationPopoverRef = useRef<HTMLDivElement | null>(null);
   const [dialog, setDialog] = useState("");
   const [selectedFactory, setSelectedFactory] = useState<FactoryCard | null>(null);
   const [selectedOpportunity, setSelectedOpportunity] = useState<FactoryOpportunity | null>(null);
@@ -3321,9 +3782,37 @@ export function DashboardWorkspace({
     : "";
   const avatarUrl = role === "buyer" ? buyerProfile?.photoURL?.trim() || "" : factoryProfile?.photoURL?.trim() || "";
   const activeTheme = role === "factory" ? factoryTheme ?? "default" : buyerTheme ?? "default";
-  const firstName = displayName.split(/\s+/)[0] || (role === "buyer" ? "Alex" : "Samira");
+  const firstName = getGreetingDisplayName(displayName, role === "buyer" ? "Alex" : "Samira");
   const subtitle = role === "buyer" ? "BUYER WORKSPACE" : "FACTORY WORKSPACE";
+  const unreadNotificationCount = notificationsRead ? 0 : 2;
   const quoteOwnerKey = `${role}:${userId ?? ""}:${userEmail?.trim().toLowerCase() ?? ""}`;
+
+  useEffect(() => {
+    if (!notificationOpen) return;
+
+    function handleOutsideInteraction(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (notificationPopoverRef.current?.contains(target)) return;
+      if (notificationButtonRef.current?.contains(target)) return;
+      setNotificationOpen(false);
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setNotificationOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideInteraction);
+    document.addEventListener("touchstart", handleOutsideInteraction);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideInteraction);
+      document.removeEventListener("touchstart", handleOutsideInteraction);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [notificationOpen]);
   const storedQuotes = quoteState.ownerKey === quoteOwnerKey ? quoteState.quotes : [];
   const storedOrders = orderState.ownerKey === quoteOwnerKey ? orderState.orders : [];
   const visibleRequests = [...productionRequests, ...requestRows];
@@ -4153,16 +4642,16 @@ export function DashboardWorkspace({
   return (
     <div className={`dashboard-workspace ${role === "factory" ? "factory-workspace" : "buyer-workspace"} workspace-theme-${activeTheme}`}>
       {mobileOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMobileOpen(false)} />}
-      <aside className={`workspace-sidebar ${mobileOpen ? "sidebar-open" : ""}`}>
-        <div className="sidebar-brand-wrap"><DashboardBrand role={role} /><button className="sidebar-close" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
-        <div className="workspace-switch"><span className={`workspace-switch-icon ${role}`}><BriefcaseBusiness size={16} /></span><span><b>{role === "buyer" ? buyerCompanyName : factoryCompanyName}</b><small>{subtitle}</small></span><ChevronDown size={15} /></div>
-        <span className="sidebar-label">WORKSPACE</span>
-        <nav className="sidebar-nav" aria-label="Dashboard navigation">
+      <aside className={`workspace-sidebar flex flex-col h-screen h-dvh overflow-hidden ${mobileOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-brand-wrap shrink-0"><DashboardBrand role={role} /><button className="sidebar-close" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
+        <div className="workspace-switch shrink-0"><span className={`workspace-switch-icon ${role}`}><BriefcaseBusiness size={16} /></span><span><b>{role === "buyer" ? buyerCompanyName : factoryCompanyName}</b><small>{subtitle}</small></span><ChevronDown size={15} /></div>
+        <span className="sidebar-label shrink-0">WORKSPACE</span>
+        <nav className="sidebar-nav flex-1 min-h-0 overflow-y-auto" aria-label="Dashboard navigation">
           {nav.map(({ label, icon: Icon }) => (
             <button key={label} title={label} aria-label={label} className={`sidebar-link ${activePage === label ? "sidebar-link-active" : ""}`} onClick={() => navigate(label)}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
-              {label === "Messages" && <i className="sidebar-count">3</i>}
-              {label === "Production Requests" && role === "factory" && factoryRequests.length > 0 && <i className="sidebar-count">{factoryRequests.length}</i>}
+              {label === "Messages" && <i className="sidebar-count">2</i>}
+              {label === "Buyer Requests" && role === "factory" && factoryRequests.length > 0 && <i className="sidebar-count">{factoryRequests.length}</i>}
               {label === "Received Orders" && role === "factory" && storedOrders.filter((order) => order.status === "PENDING_FACTORY_CONFIRMATION").length > 0 && (
                 <i className="sidebar-count">{storedOrders.filter((order) => order.status === "PENDING_FACTORY_CONFIRMATION").length}</i>
               )}
@@ -4173,7 +4662,7 @@ export function DashboardWorkspace({
             </button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
+        <div className="sidebar-bottom shrink-0">
           <div className="help-card"><span><CircleHelp size={16} /></span><b>Need a hand?</b><small>Our team is here to help you.</small><button onClick={() => setDialog("Contact support")}>Get support <ArrowRight size={12} /></button></div>
           <button className="sidebar-link logout-link" onClick={() => openDialog("Log out of your account?")}><LogOut size={17} /><span>Log out</span></button>
           <div className="sidebar-user">
@@ -4196,7 +4685,21 @@ export function DashboardWorkspace({
           <div className="breadcrumbs"><span>{role === "buyer" ? "Buyer" : "Factory"}</span><span>/</span><strong>{activePage}</strong></div>
           <div className="topbar-actions">
             <label className="top-search"><Search size={15} /><input placeholder="Search anything..." /><kbd>⌘ K</kbd></label>
-            <button className={`topbar-icon ${notificationOpen ? "topbar-icon-active" : ""}`} aria-label="Notifications" onClick={() => setNotificationOpen((current) => !current)}><Bell size={18} /><i /></button>
+            <button
+              ref={notificationButtonRef}
+              type="button"
+              className={`topbar-icon ${notificationOpen ? "topbar-icon-active" : ""}`}
+              aria-label={unreadNotificationCount > 0 ? `Notifications (${unreadNotificationCount} unread)` : "Notifications"}
+              aria-expanded={notificationOpen}
+              onClick={() => setNotificationOpen((current) => !current)}
+            >
+              <Bell size={18} />
+              {unreadNotificationCount > 0 && (
+                <span className="topbar-badge" aria-hidden="true">
+                  {unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}
+                </span>
+              )}
+            </button>
             <span className="topbar-divider" />
             <button className="topbar-user" onClick={() => navigate("Settings")}>
               <span className="user-avatar">
@@ -4210,10 +4713,59 @@ export function DashboardWorkspace({
               <ChevronDown size={14} />
             </button>
           </div>
-          {notificationOpen && <div className="notification-popover"><div><strong>Notifications</strong><button onClick={() => setNotificationOpen(false)}><X size={14} /></button></div><p><span className="notification-dot" /><span><b>{role === "buyer" ? "New quotation received" : "New matching request"}</b><small>{role === "buyer" ? `${storedQuotes[0]?.factoryName || "Evergreen Apparel"} sent a quote · 12 min ago` : "Crewneck tee request matches your profile · 12 min ago"}</small></span></p><p><span className="notification-dot muted-dot" /><span><b>Order update</b><small>Production milestone completed · 2 hours ago</small></span></p><button className="notification-all" onClick={() => { setNotificationOpen(false); navigate("Messages"); }}>View all updates</button></div>}
+          {notificationOpen && (
+            <div ref={notificationPopoverRef} className="notification-popover">
+              <div>
+                <strong>Notifications</strong>
+                <div className="notification-header-actions">
+                  {unreadNotificationCount > 0 && (
+                    <button
+                      type="button"
+                      className="notification-mark-read"
+                      onClick={() => setNotificationsRead(true)}
+                    >
+                      Mark read
+                    </button>
+                  )}
+                  <button type="button" aria-label="Close notifications" onClick={() => setNotificationOpen(false)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+              <p>
+                <span className={`notification-dot ${notificationsRead ? "muted-dot" : ""}`} />
+                <span>
+                  <b>{role === "buyer" ? "New quotation received" : "New matching request"}</b>
+                  <small>
+                    {role === "buyer"
+                      ? `${storedQuotes[0]?.factoryName || "Evergreen Apparel Ltd."} sent a quote · 12 min ago`
+                      : `${factoryRequests[0]?.buyer && factoryRequests[0].buyer !== "Buyer" ? factoryRequests[0].buyer : "My Brand"} posted a ${factoryRequests[0]?.product?.toLowerCase() || "crewneck tee"} request · 12 min ago`}
+                  </small>
+                </span>
+              </p>
+              <p>
+                <span className={`notification-dot ${notificationsRead ? "muted-dot" : ""}`} />
+                <span>
+                  <b>Order update</b>
+                  <small>Production milestone completed · 2 hours ago</small>
+                </span>
+              </p>
+              <button
+                type="button"
+                className="notification-all"
+                onClick={() => {
+                  setNotificationsRead(true);
+                  setNotificationOpen(false);
+                  navigate("Messages");
+                }}
+              >
+                View all updates
+              </button>
+            </div>
+          )}
         </header>
         <main className="workspace-content" key={activePage}>{pageContent()}</main>
-        <footer className="workspace-footer"><span>© 2026 Threadline</span><span><a href="#help">Help center</a><a href="#privacy">Privacy</a><a href="#feedback">Send feedback</a></span></footer>
+        <footer className="workspace-footer"><span>© 2026 TechGarments</span><span><a href="#help">Help center</a><a href="#privacy">Privacy</a><a href="#feedback">Send feedback</a></span></footer>
       </div>
       {selectedOpportunity && (
         <div className="workspace-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedOpportunity(null); }}>
@@ -4274,7 +4826,7 @@ export function DashboardWorkspace({
                 {dialog === "Quotation sent"
                   ? quoteSyncMessage
                   : logoutConfirmed
-                    ? "You will be signed out of your Threadline workspace."
+                    ? "You will be signed out of your TechGarments workspace."
                     : dialog.startsWith("Send quotation for ")
                       ? "Provide your unit price, estimated lead time and any additional terms for this buyer."
                       : dialog.includes("RFQ-")

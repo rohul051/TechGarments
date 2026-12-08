@@ -26,7 +26,7 @@ const openSans = Open_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "GarmentConnect — AI-Powered Manufacturing Marketplace",
+  title: "TechGarments — AI-Powered Manufacturing Marketplace",
   description: "Connect garment buyers with manufacturing factories, share available capacity, and discover better production partnerships.",
 };
 
