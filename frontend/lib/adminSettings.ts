@@ -88,6 +88,53 @@ export function getAdminAvatarInitials(name?: string, fallback = "SA"): string {
   return parts.slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+export function parseGarmentDate(raw?: string): Date | null {
+  const text = (raw || "").trim();
+  if (!text || text.toLowerCase() === "not specified") return null;
+
+  const isoLike = text.match(/^(\d{4,})-(\d{1,2})-(\d{1,2})(?:$|T)/);
+  if (isoLike) {
+    let yearStr = isoLike[1];
+    if (yearStr.length > 4) {
+      const trailingFour = Number(yearStr.slice(-4));
+      yearStr =
+        trailingFour >= 2020 && trailingFour <= 2099
+          ? String(trailingFour)
+          : yearStr.slice(0, 4);
+    }
+    const year = Number(yearStr);
+    const month = Number(isoLike[2]);
+    const day = Number(isoLike[3]);
+    if (year >= 2000 && year <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const d = new Date(year, month - 1, day);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+
+  const parsed = new Date(text);
+  if (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.getFullYear() >= 2000 &&
+    parsed.getFullYear() <= 2099
+  ) {
+    return parsed;
+  }
+  return null;
+}
+
+export function formatGarmentDate(raw?: string, fallback = "Not specified"): string {
+  const parsed = parseGarmentDate(raw);
+  if (!parsed) {
+    const trimmed = (raw || "").trim();
+    return trimmed || fallback;
+  }
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 export function getCurrencySymbol(currency?: AdminCurrency): string {
   return CURRENCY_OPTIONS.find((c) => c.value === currency)?.symbol ?? "$";
 }

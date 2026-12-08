@@ -54,6 +54,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ensureFirebaseAccountSession, findAccount, getRegisteredAccounts, waitForFirebaseUser } from "@/lib/auth";
+import { formatGarmentDate } from "@/lib/adminSettings";
 import { compressCoverImage, loadBuyerSavedFactories, persistBuyerSavedFactories } from "@/lib/buyerSettings";
 import { auth, db } from "@/lib/firebase";
 import type { BuyerProfileDetails, BuyerTheme, FactoryProfileDetails } from "@/types/user";
@@ -889,11 +890,14 @@ function initials(name: string) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-function DashboardBrand() {
+function DashboardBrand({ role }: { role?: DashboardRole }) {
   return (
     <div className="workspace-brand">
       <span className="workspace-brand-icon"><Shirt size={19} /></span>
-      <span>threadline<span>.</span></span>
+      <span className="workspace-brand-text">
+        <strong>TechGarments</strong>
+        {role && <small>{role === "factory" ? "Factory Portal" : "Buyer Portal"}</small>}
+      </span>
     </div>
   );
 }
@@ -1588,10 +1592,7 @@ function PostRequest({ onSubmitted }: { onSubmitted: (request: BuyerRequestRow) 
     const values = new FormData(form);
     const value = (name: string) => String(values.get(name) ?? "").trim();
     const deliveryDate = value("deliveryDate");
-    const parsedDate = new Date(`${deliveryDate}T00:00:00`);
-    const deadline = Number.isNaN(parsedDate.getTime())
-      ? deliveryDate
-      : parsedDate.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
+    const deadline = formatGarmentDate(deliveryDate, deliveryDate);
 
     const request: BuyerRequestRow = {
       id: `RFQ-${Date.now()}`,
@@ -1653,7 +1654,7 @@ function PostRequest({ onSubmitted }: { onSubmitted: (request: BuyerRequestRow) 
               ))}
             </div>
           </div>
-          <label className="workspace-field"><span>Required delivery date *</span><input name="deliveryDate" type="date" required /></label>
+          <label className="workspace-field"><span>Required delivery date *</span><input name="deliveryDate" type="date" min="2024-01-01" max="2099-12-31" required /></label>
           <label className="workspace-field"><span>Target budget (per unit)</span><div className="input-prefix"><span>$</span><input name="budget" type="number" min="0" step="0.01" placeholder="0.00" /></div></label>
           <label className="workspace-field"><span>Quality requirements</span><select name="quality" defaultValue=""><option value="">Select a standard</option><option>Standard quality</option><option>Premium quality</option><option>GOTS certified</option><option>OEKO-TEX certified</option></select></label>
           <label className="workspace-field field-full"><span>Additional instructions</span><textarea name="instructions" rows={4} placeholder="Share sizing, packaging or other production details..." /></label>
@@ -2383,6 +2384,8 @@ function CapacityManagement({
   );
 }
 
+type FactoryEditFocus = "general" | "capacity" | "moq" | "processes" | "products" | "contact";
+
 function FactoryProfile({
   profile,
   onSave,
@@ -2391,6 +2394,7 @@ function FactoryProfile({
   onSave: (profile: FactoryProfileDetails) => Promise<string>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [editFocusTarget, setEditFocusTarget] = useState<FactoryEditFocus | null>(null);
   const [draft, setDraft] = useState(profile);
   const [saving, setSaving] = useState(false);
   const [coverSaving, setCoverSaving] = useState(false);
@@ -2398,6 +2402,61 @@ function FactoryProfile({
   const [saveMessage, setSaveMessage] = useState("");
   const bannerCoverInputRef = useRef<HTMLInputElement | null>(null);
   const editorCoverInputRef = useRef<HTMLInputElement | null>(null);
+  const capacityInputRef = useRef<HTMLInputElement | null>(null);
+  const moqInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const processesGroupRef = useRef<HTMLDivElement | null>(null);
+  const productsGroupRef = useRef<HTMLDivElement | null>(null);
+
+  function openEditModal(target: FactoryEditFocus = "general") {
+    setDraft(profile);
+    setSaveError("");
+    setEditFocusTarget(target);
+    setEditing(true);
+  }
+
+  function closeEditModal() {
+    if (saving) return;
+    setDraft(profile);
+    setSaveError("");
+    setEditFocusTarget(null);
+    setEditing(false);
+  }
+
+  useEffect(() => {
+    if (!editing || !editFocusTarget) return;
+    const frameId = requestAnimationFrame(() => {
+      if (editFocusTarget === "moq") {
+        moqInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+        moqInputRef.current?.focus();
+      } else if (editFocusTarget === "capacity") {
+        capacityInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+        capacityInputRef.current?.focus();
+      } else if (editFocusTarget === "contact") {
+        phoneInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+        phoneInputRef.current?.focus();
+      } else if (editFocusTarget === "processes") {
+        processesGroupRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      } else if (editFocusTarget === "products") {
+        productsGroupRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [editing, editFocusTarget]);
+
+  useEffect(() => {
+    if (!editing) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !saving) {
+        setDraft(profile);
+        setSaveError("");
+        setEditFocusTarget(null);
+        setEditing(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, saving, profile]);
 
   function updateField<K extends keyof FactoryProfileDetails>(field: K, value: FactoryProfileDetails[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -2476,6 +2535,7 @@ function FactoryProfile({
     try {
       const message = await onSave(draft);
       setSaveMessage(message);
+      setEditFocusTarget(null);
       setEditing(false);
     } catch (error) {
       console.error("[Factory profile] Failed to save profile:", error);
@@ -2486,9 +2546,6 @@ function FactoryProfile({
   }
 
   const location = [profile.city, profile.country].filter(Boolean).join(", ") || "Location not provided";
-  const capacity = profile.monthlyCapacity > 0
-    ? `${profile.monthlyCapacity.toLocaleString()} pcs`
-    : "Not provided";
   const companyInitials = profile.companyName.trim().slice(0, 2).toUpperCase() || "FC";
   const websiteUrl = profile.website && /^https?:\/\//i.test(profile.website)
     ? profile.website
@@ -2496,155 +2553,329 @@ function FactoryProfile({
   const hasCustomCover = Boolean(profile.coverPhotoURL?.trim());
   const hasDraftCover = Boolean(draft.coverPhotoURL?.trim());
 
+  const completenessItems: { key: string; label: string; done: boolean; target: FactoryEditFocus }[] = [
+    { key: "companyName", label: "Factory name", done: Boolean(profile.companyName.trim()), target: "general" },
+    { key: "fullName", label: "Representative name", done: Boolean(profile.fullName.trim()), target: "general" },
+    { key: "location", label: "Factory location", done: Boolean(profile.country.trim() || profile.city.trim()), target: "general" },
+    { key: "phone", label: "Contact number", done: Boolean(profile.phone.trim()), target: "contact" },
+    { key: "monthlyCapacity", label: "Monthly capacity", done: profile.monthlyCapacity > 0, target: "capacity" },
+    { key: "moq", label: "Minimum order quantity", done: profile.moq > 0, target: "moq" },
+    { key: "processes", label: "Production processes", done: profile.processes.length > 0, target: "processes" },
+    { key: "products", label: "Product categories", done: profile.products.length > 0, target: "products" },
+  ];
+  const completedCount = completenessItems.filter((item) => item.done).length;
+  const completenessPercent = Math.round((completedCount / completenessItems.length) * 100);
+  const missingItems = completenessItems.filter((item) => !item.done);
+
   return (
     <>
       <SectionHeading
         eyebrow="YOUR BUSINESS PRESENCE"
         title="Factory profile"
         description="Review and update the company and production details you provided during registration."
-        action={editing ? undefined : "Edit profile"}
-        onAction={() => { setDraft(profile); setSaveError(""); setEditing(true); }}
+        action="Edit profile"
+        onAction={() => openEditModal("general")}
       />
       {saveMessage && <div className="profile-save-message" role="status"><CheckCircle2 size={16} />{saveMessage}</div>}
       {!editing && saveError && <div className="profile-edit-error" role="alert">{saveError}</div>}
-      {editing ? (
-        <form className="workspace-panel factory-profile-editor" onSubmit={submitProfile}>
-          <div className="request-form-section"><span className="form-step-number">01</span><div><h3>Background photo &amp; identity</h3><p>Add or update the cover background photo shown on your factory profile and buyer marketplace card.</p></div></div>
-          <div className="factory-cover-editor">
-            <div className="factory-cover-preview">
-              {hasDraftCover ? (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={draft.coverPhotoURL} alt={`${draft.companyName || "Factory"} background preview`} className="profile-cover-img" />
-                  <div className="profile-cover-overlay" />
-                </>
-              ) : (
-                <div className="factory-cover-default-tag">Default factory banner</div>
-              )}
-            </div>
-            <div className="factory-cover-controls">
-              <input
-                ref={editorCoverInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                className="sr-only-file"
-                onChange={handleEditorCoverSelected}
-              />
-              <button type="button" className="cancel-button factory-cover-upload-btn" onClick={() => editorCoverInputRef.current?.click()}>
-                {hasDraftCover ? <><Camera size={14} /> Change background photo</> : <><ImagePlus size={14} /> Add background photo</>}
+
+      <section className="workspace-panel profile-banner factory-profile-banner">
+        <div className="profile-cover">
+          {hasCustomCover && (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={profile.coverPhotoURL} alt={`${profile.companyName || "Factory"} background`} className="profile-cover-img" />
+              <div className="profile-cover-overlay" />
+            </>
+          )}
+          <input
+            ref={bannerCoverInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="sr-only-file"
+            onChange={(event) => void handleBannerCoverSelected(event)}
+          />
+          <div className="profile-cover-actions">
+            <button
+              type="button"
+              className="profile-cover-btn"
+              disabled={coverSaving}
+              onClick={() => bannerCoverInputRef.current?.click()}
+            >
+              {hasCustomCover ? <><Camera size={13} /> {coverSaving ? "Saving..." : "Edit background photo"}</> : <><ImagePlus size={13} /> {coverSaving ? "Saving..." : "Add background photo"}</>}
+            </button>
+            {hasCustomCover && (
+              <button
+                type="button"
+                className="profile-cover-btn profile-cover-btn-remove"
+                disabled={coverSaving}
+                onClick={() => void handleRemoveBannerCover()}
+                aria-label="Remove background photo"
+              >
+                <Trash2 size={13} /> Remove
               </button>
-              {hasDraftCover && (
-                <button type="button" className="factory-cover-remove-btn" onClick={() => updateField("coverPhotoURL", "")}>
-                  <Trash2 size={14} /> Remove photo
-                </button>
-              )}
+            )}
+          </div>
+        </div>
+        <div className="profile-main-info">
+          <div className="factory-logo">{companyInitials}</div>
+          <div className="profile-title">
+            <div><h2>{profile.companyName || "Factory name not provided"}</h2><p><span>⌖</span> {location}</p></div>
+            <StatusBadge tone="amber">Not yet verified</StatusBadge>
+          </div>
+        </div>
+        <p className="profile-description">Factory profile information provided by {profile.fullName || "your account"}.</p>
+
+        <div className="profile-completeness-bar" aria-label="Profile completeness">
+          <div className="profile-completeness-top">
+            <div className="profile-completeness-meta">
+              <span className="profile-completeness-label">
+                <Sparkles size={14} /> Profile Completeness
+              </span>
+              <strong className={completenessPercent === 100 ? "completeness-done" : "completeness-pending"}>
+                {completenessPercent}%
+              </strong>
+              <span className="profile-completeness-count">
+                ({completedCount}/{completenessItems.length} verification details)
+              </span>
             </div>
-          </div>
-          <div className="request-form-section" style={{ marginTop: 22 }}><span className="form-step-number">02</span><div><h3>Factory and contact details</h3><p>Keep your registration information accurate for buyer discovery.</p></div></div>
-          <div className="request-form-grid">
-            <label className="workspace-field"><span>Owner / representative name *</span><input required value={draft.fullName} onChange={(event) => updateField("fullName", event.target.value)} /></label>
-            <label className="workspace-field"><span>Company / factory name *</span><input required value={draft.companyName} onChange={(event) => updateField("companyName", event.target.value)} /></label>
-            <label className="workspace-field"><span>Business email</span><input type="email" value={draft.email} readOnly /></label>
-            <label className="workspace-field"><span>Contact phone</span><input type="tel" value={draft.phone} onChange={(event) => updateField("phone", event.target.value)} /></label>
-            <label className="workspace-field"><span>Country *</span><input required value={draft.country} onChange={(event) => updateField("country", event.target.value)} /></label>
-            <label className="workspace-field"><span>City / industrial zone</span><input value={draft.city} onChange={(event) => updateField("city", event.target.value)} /></label>
-            <label className="workspace-field"><span>Factory website</span><input type="url" value={draft.website} onChange={(event) => updateField("website", event.target.value)} placeholder="https://example.com" /></label>
-            <label className="workspace-field"><span>Monthly production capacity (pcs)</span><input type="number" min="0" value={draft.monthlyCapacity || ""} onChange={(event) => updateField("monthlyCapacity", Number(event.target.value) || 0)} /></label>
-            <label className="workspace-field"><span>Minimum order quantity (pcs)</span><input type="number" min="0" value={draft.moq || ""} onChange={(event) => updateField("moq", Number(event.target.value) || 0)} /></label>
-          </div>
-          <div className="factory-profile-editor-group">
-            <h4 className="profile-subhead">Production processes</h4>
-            <div className="selectable-chips">
-              {processOptions.map((process) => <button type="button" className={draft.processes.includes(process) ? "chip-selected" : ""} key={process} onClick={() => toggleSelection("processes", process)}>{draft.processes.includes(process) && <Check size={13} />}{process}</button>)}
-            </div>
-          </div>
-          <div className="factory-profile-editor-group">
-            <h4 className="profile-subhead">Product categories</h4>
-            <div className="selectable-chips">
-              {factoryProductOptions.map((product) => <button type="button" className={draft.products.includes(product) ? "chip-selected" : ""} key={product} onClick={() => toggleSelection("products", product)}>{draft.products.includes(product) && <Check size={13} />}{product}</button>)}
-            </div>
-          </div>
-          {saveError && <div className="profile-edit-error" role="alert">{saveError}</div>}
-          <div className="request-form-footer">
-            <span><ShieldCheck size={15} /> Changes update your factory profile and registration details.</span>
-            <div className="factory-profile-form-actions">
-              <button type="button" className="cancel-button" onClick={() => { setDraft(profile); setSaveError(""); setEditing(false); }}>Cancel</button>
-              <button type="submit" className="workspace-primary-button" disabled={saving}>{saving ? "Saving profile..." : <>Save profile <Check size={15} /></>}</button>
-            </div>
-          </div>
-        </form>
-      ) : (
-        <>
-          <section className="workspace-panel profile-banner">
-            <div className="profile-cover">
-              {hasCustomCover && (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={profile.coverPhotoURL} alt={`${profile.companyName || "Factory"} background`} className="profile-cover-img" />
-                  <div className="profile-cover-overlay" />
-                </>
-              )}
-              <input
-                ref={bannerCoverInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                className="sr-only-file"
-                onChange={(event) => void handleBannerCoverSelected(event)}
+            <div className="profile-completeness-track" role="progressbar" aria-valuenow={completenessPercent} aria-valuemin={0} aria-valuemax={100}>
+              <span
+                className={completenessPercent === 100 ? "completeness-fill-done" : "completeness-fill-pending"}
+                style={{ width: `${completenessPercent}%` }}
               />
-              <div className="profile-cover-actions">
+            </div>
+          </div>
+          {missingItems.length > 0 ? (
+            <div className="profile-completeness-missing">
+              <span>Missing before verification:</span>
+              {missingItems.map((item) => (
                 <button
+                  key={item.key}
                   type="button"
-                  className="profile-cover-btn"
-                  disabled={coverSaving}
-                  onClick={() => bannerCoverInputRef.current?.click()}
+                  className="profile-completeness-chip"
+                  onClick={() => openEditModal(item.target)}
                 >
-                  {hasCustomCover ? <><Camera size={13} /> {coverSaving ? "Saving..." : "Edit background photo"}</> : <><ImagePlus size={13} /> {coverSaving ? "Saving..." : "Add background photo"}</>}
+                  <Plus size={12} /> {item.label}
                 </button>
-                {hasCustomCover && (
-                  <button
-                    type="button"
-                    className="profile-cover-btn profile-cover-btn-remove"
-                    disabled={coverSaving}
-                    onClick={() => void handleRemoveBannerCover()}
-                    aria-label="Remove background photo"
-                  >
-                    <Trash2 size={13} /> Remove
+              ))}
+            </div>
+          ) : (
+            <div className="profile-completeness-ready">
+              <CheckCircle2 size={14} /> All core factory profile details are complete and ready for verification.
+            </div>
+          )}
+        </div>
+
+        <div className="profile-quick-stats">
+          <span>
+            <strong>
+              {profile.monthlyCapacity > 0 ? (
+                `${profile.monthlyCapacity.toLocaleString()} pcs`
+              ) : (
+                <button type="button" className="profile-add-link" onClick={() => openEditModal("capacity")}>
+                  <Plus size={13} /> Add capacity
+                </button>
+              )}
+            </strong>
+            <small>Monthly capacity</small>
+          </span>
+          <span>
+            <strong>
+              {profile.moq > 0 ? (
+                `${profile.moq.toLocaleString()} pcs`
+              ) : (
+                <button type="button" className="profile-add-link" onClick={() => openEditModal("moq")}>
+                  <Plus size={13} /> Add MOQ
+                </button>
+              )}
+            </strong>
+            <small>Minimum order quantity</small>
+          </span>
+          <span>
+            <strong>
+              {profile.processes.length > 0 ? (
+                profile.processes.length
+              ) : (
+                <button type="button" className="profile-add-link" onClick={() => openEditModal("processes")}>
+                  <Plus size={13} /> Add processes
+                </button>
+              )}
+            </strong>
+            <small>Production processes</small>
+          </span>
+          <span>
+            <strong>
+              {profile.products.length > 0 ? (
+                profile.products.length
+              ) : (
+                <button type="button" className="profile-add-link" onClick={() => openEditModal("products")}>
+                  <Plus size={13} /> Add categories
+                </button>
+              )}
+            </strong>
+            <small>Product categories</small>
+          </span>
+        </div>
+      </section>
+
+      <div className="workspace-two-col">
+        <section className="workspace-panel">
+          <SectionHeading title="Manufacturing capabilities" action="Edit" onAction={() => openEditModal("processes")} />
+          <h4 className="profile-subhead">Processes</h4>
+          <div className="factory-tags profile-tags">
+            {profile.processes.length ? (
+              profile.processes.map((item) => <span key={item}>{item}</span>)
+            ) : (
+              <button type="button" className="profile-add-pill" onClick={() => openEditModal("processes")}>
+                <Plus size={13} /> Add processes
+              </button>
+            )}
+          </div>
+          <h4 className="profile-subhead">Product categories</h4>
+          <div className="factory-tags profile-tags">
+            {profile.products.length ? (
+              profile.products.map((item) => <span key={item}>{item}</span>)
+            ) : (
+              <button type="button" className="profile-add-pill" onClick={() => openEditModal("products")}>
+                <Plus size={13} /> Add product categories
+              </button>
+            )}
+          </div>
+        </section>
+        <section className="workspace-panel">
+          <SectionHeading title="Contact information" action="Edit" onAction={() => openEditModal("contact")} />
+          <div className="contact-detail"><Building2 size={16} /><span><b>Factory location</b><small>{location}</small></span></div>
+          <div className="contact-detail"><Mail size={16} /><span><b>Business email</b><small>{profile.email || "Not provided"}</small></span></div>
+          <div className="contact-detail">
+            <MessageSquare size={16} />
+            <span>
+              <b>Contact number</b>
+              <small>
+                {profile.phone || (
+                  <button type="button" className="profile-add-inline" onClick={() => openEditModal("contact")}>
+                    <Plus size={12} /> Add contact number
                   </button>
                 )}
-              </div>
-            </div>
-            <div className="profile-main-info">
-              <div className="factory-logo">{companyInitials}</div>
-              <div className="profile-title">
-                <div><h2>{profile.companyName || "Factory name not provided"}</h2><p><span>⌖</span> {location}</p></div>
-                <StatusBadge tone="amber">Not yet verified</StatusBadge>
-              </div>
-            </div>
-            <p className="profile-description">Factory profile information provided by {profile.fullName || "your account"}.</p>
-            <div className="profile-quick-stats">
-              <span><strong>{capacity}</strong><small>Monthly capacity</small></span>
-              <span><strong>{profile.moq > 0 ? `${profile.moq.toLocaleString()} pcs` : "Not provided"}</strong><small>Minimum order quantity</small></span>
-              <span><strong>{profile.processes.length}</strong><small>Production processes</small></span>
-              <span><strong>{profile.products.length}</strong><small>Product categories</small></span>
-            </div>
-          </section>
-          <div className="workspace-two-col">
-            <section className="workspace-panel">
-              <SectionHeading title="Manufacturing capabilities" action="Edit" onAction={() => { setDraft(profile); setSaveError(""); setEditing(true); }} />
-              <h4 className="profile-subhead">Processes</h4>
-              <div className="factory-tags profile-tags">{profile.processes.length ? profile.processes.map((item) => <span key={item}>{item}</span>) : <span>Not provided</span>}</div>
-              <h4 className="profile-subhead">Product categories</h4>
-              <div className="factory-tags profile-tags">{profile.products.length ? profile.products.map((item) => <span key={item}>{item}</span>) : <span>Not provided</span>}</div>
-            </section>
-            <section className="workspace-panel">
-              <SectionHeading title="Contact information" action="Edit" onAction={() => { setDraft(profile); setSaveError(""); setEditing(true); }} />
-              <div className="contact-detail"><Building2 size={16} /><span><b>Factory location</b><small>{location}</small></span></div>
-              <div className="contact-detail"><Mail size={16} /><span><b>Business email</b><small>{profile.email || "Not provided"}</small></span></div>
-              <div className="contact-detail"><MessageSquare size={16} /><span><b>Contact number</b><small>{profile.phone || "Not provided"}</small></span></div>
-              <div className="contact-detail"><ArrowUpRight size={16} /><span><b>Factory website</b><small>{websiteUrl ? <a href={websiteUrl} target="_blank" rel="noreferrer">{profile.website}</a> : "Not provided"}</small></span></div>
-            </section>
+              </small>
+            </span>
           </div>
-        </>
+          <div className="contact-detail">
+            <ArrowUpRight size={16} />
+            <span>
+              <b>Factory website</b>
+              <small>
+                {websiteUrl ? (
+                  <a href={websiteUrl} target="_blank" rel="noreferrer">{profile.website}</a>
+                ) : (
+                  <button type="button" className="profile-add-inline" onClick={() => openEditModal("contact")}>
+                    <Plus size={12} /> Add website
+                  </button>
+                )}
+              </small>
+            </span>
+          </div>
+        </section>
+      </div>
+
+      {editing && (
+        <div
+          className="workspace-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !saving) closeEditModal();
+          }}
+        >
+          <section
+            className="workspace-modal factory-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-factory-profile-title"
+          >
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close edit factory profile modal"
+              disabled={saving}
+              onClick={closeEditModal}
+            >
+              <X size={16} />
+            </button>
+            <div className="factory-edit-modal-header">
+              <div className="modal-icon"><Factory size={19} /></div>
+              <div>
+                <h2 id="edit-factory-profile-title">Edit factory profile</h2>
+                <p>Complete missing production details so your facility qualifies for verification.</p>
+              </div>
+            </div>
+
+            <form className="factory-profile-editor factory-edit-modal-form" onSubmit={submitProfile}>
+              <div className="request-form-section"><span className="form-step-number">01</span><div><h3>Background photo &amp; identity</h3><p>Add or update the cover background photo shown on your factory profile and buyer marketplace card.</p></div></div>
+              <div className="factory-cover-editor">
+                <div className="factory-cover-preview">
+                  {hasDraftCover ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={draft.coverPhotoURL} alt={`${draft.companyName || "Factory"} background preview`} className="profile-cover-img" />
+                      <div className="profile-cover-overlay" />
+                    </>
+                  ) : (
+                    <div className="factory-cover-default-tag">Default factory banner</div>
+                  )}
+                </div>
+                <div className="factory-cover-controls">
+                  <input
+                    ref={editorCoverInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="sr-only-file"
+                    onChange={handleEditorCoverSelected}
+                  />
+                  <button type="button" className="cancel-button factory-cover-upload-btn" onClick={() => editorCoverInputRef.current?.click()}>
+                    {hasDraftCover ? <><Camera size={14} /> Change background photo</> : <><ImagePlus size={14} /> Add background photo</>}
+                  </button>
+                  {hasDraftCover && (
+                    <button type="button" className="factory-cover-remove-btn" onClick={() => updateField("coverPhotoURL", "")}>
+                      <Trash2 size={14} /> Remove photo
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="request-form-section" style={{ marginTop: 22 }}><span className="form-step-number">02</span><div><h3>Factory and contact details</h3><p>Keep your registration information accurate for buyer discovery.</p></div></div>
+              <div className="request-form-grid">
+                <label className="workspace-field"><span>Owner / representative name *</span><input required value={draft.fullName} onChange={(event) => updateField("fullName", event.target.value)} /></label>
+                <label className="workspace-field"><span>Company / factory name *</span><input required value={draft.companyName} onChange={(event) => updateField("companyName", event.target.value)} /></label>
+                <label className="workspace-field"><span>Business email</span><input type="email" value={draft.email} readOnly /></label>
+                <label className="workspace-field"><span>Contact phone</span><input ref={phoneInputRef} type="tel" value={draft.phone} onChange={(event) => updateField("phone", event.target.value)} placeholder="+880 1XXX-XXXXXX" /></label>
+                <label className="workspace-field"><span>Country *</span><input required value={draft.country} onChange={(event) => updateField("country", event.target.value)} /></label>
+                <label className="workspace-field"><span>City / industrial zone</span><input value={draft.city} onChange={(event) => updateField("city", event.target.value)} /></label>
+                <label className="workspace-field"><span>Factory website</span><input type="url" value={draft.website} onChange={(event) => updateField("website", event.target.value)} placeholder="https://example.com" /></label>
+                <label className={`workspace-field ${editFocusTarget === "capacity" ? "factory-field-highlight" : ""}`}><span>Monthly production capacity (pcs)</span><input ref={capacityInputRef} type="number" min="0" value={draft.monthlyCapacity || ""} onChange={(event) => updateField("monthlyCapacity", Number(event.target.value) || 0)} placeholder="e.g. 50000" /></label>
+                <label className={`workspace-field ${editFocusTarget === "moq" ? "factory-field-highlight" : ""}`}><span>Minimum order quantity (pcs)</span><input ref={moqInputRef} type="number" min="0" value={draft.moq || ""} onChange={(event) => updateField("moq", Number(event.target.value) || 0)} placeholder="e.g. 500" /></label>
+              </div>
+              <div ref={processesGroupRef} className={`factory-profile-editor-group ${editFocusTarget === "processes" ? "factory-group-highlight" : ""}`}>
+                <h4 className="profile-subhead">Production processes</h4>
+                <div className="selectable-chips">
+                  {processOptions.map((process) => <button type="button" className={draft.processes.includes(process) ? "chip-selected" : ""} key={process} onClick={() => toggleSelection("processes", process)}>{draft.processes.includes(process) && <Check size={13} />}{process}</button>)}
+                </div>
+              </div>
+              <div ref={productsGroupRef} className={`factory-profile-editor-group ${editFocusTarget === "products" ? "factory-group-highlight" : ""}`}>
+                <h4 className="profile-subhead">Product categories</h4>
+                <div className="selectable-chips">
+                  {factoryProductOptions.map((product) => <button type="button" className={draft.products.includes(product) ? "chip-selected" : ""} key={product} onClick={() => toggleSelection("products", product)}>{draft.products.includes(product) && <Check size={13} />}{product}</button>)}
+                </div>
+              </div>
+              {saveError && <div className="profile-edit-error" role="alert">{saveError}</div>}
+              <div className="request-form-footer">
+                <span><ShieldCheck size={15} /> Changes update your factory profile and registration details.</span>
+                <div className="factory-profile-form-actions">
+                  <button type="button" className="cancel-button" disabled={saving} onClick={closeEditModal}>Cancel</button>
+                  <button type="submit" className="workspace-primary-button" disabled={saving}>{saving ? "Saving profile..." : <>Save profile <Check size={15} /></>}</button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
     </>
   );
@@ -3923,7 +4154,7 @@ export function DashboardWorkspace({
     <div className={`dashboard-workspace ${role === "factory" ? "factory-workspace" : "buyer-workspace"} workspace-theme-${activeTheme}`}>
       {mobileOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMobileOpen(false)} />}
       <aside className={`workspace-sidebar ${mobileOpen ? "sidebar-open" : ""}`}>
-        <div className="sidebar-brand-wrap"><DashboardBrand /><button className="sidebar-close" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
+        <div className="sidebar-brand-wrap"><DashboardBrand role={role} /><button className="sidebar-close" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
         <div className="workspace-switch"><span className={`workspace-switch-icon ${role}`}><BriefcaseBusiness size={16} /></span><span><b>{role === "buyer" ? buyerCompanyName : factoryCompanyName}</b><small>{subtitle}</small></span><ChevronDown size={15} /></div>
         <span className="sidebar-label">WORKSPACE</span>
         <nav className="sidebar-nav" aria-label="Dashboard navigation">

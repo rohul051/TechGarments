@@ -126,7 +126,7 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-[68px] px-4 md:px-8 bg-white border-b border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+    <header className="relative shrink-0 z-30 flex items-center justify-between h-[68px] px-4 md:px-8 bg-white border-b border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
       {/* Left: Mobile Toggle & Breadcrumbs */}
       <div className="flex items-center gap-3 md:gap-4">
         <button

@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { AdminSidebar } from "./AdminSidebar";
 import { AdminHeader } from "./AdminHeader";
 import { AdminDataProvider, useAdminData } from "./AdminDataContext";
@@ -16,12 +16,20 @@ interface AdminLayoutProps {
 const emptySubscribe = () => () => { };
 
 function AdminPortalShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const mainRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { adminTheme, platformSettings, hasMounted } = useAdminData();
 
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [pathname]);
+
   return (
-    <div className={`min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-portal admin-theme-${adminTheme}`}>
+    <div className={`h-screen h-dvh overflow-hidden bg-[#F8FAFC] text-slate-900 flex admin-portal admin-theme-${adminTheme}`}>
       {/* Sidebar Navigation */}
       <AdminSidebar
         collapsed={collapsed}
@@ -32,7 +40,7 @@ function AdminPortalShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ease-in-out ${
+        className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-all duration-300 ease-in-out ${
           collapsed ? "lg:pl-[76px]" : "lg:pl-[280px]"
         }`}
       >
@@ -40,15 +48,20 @@ function AdminPortalShell({ children }: { children: React.ReactNode }) {
         <AdminHeader onOpenMobileSidebar={() => setMobileOpen(true)} />
 
         {hasMounted && platformSettings.maintenanceBanner && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 md:px-8 py-2 text-xs text-amber-900 flex items-center gap-2 admin-banner-notice">
+          <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-4 md:px-8 py-2 text-xs text-amber-900 flex items-center gap-2 admin-banner-notice">
             <Megaphone className="w-3.5 h-3.5 text-amber-600 shrink-0" />
             <span className="font-medium">{platformSettings.maintenanceBanner}</span>
           </div>
         )}
 
         {/* Page Content */}
-        <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto">
-          {children}
+        <main
+          ref={mainRef}
+          className="flex-1 overflow-y-auto px-4 pt-6 pb-8 md:px-8 md:pt-8 custom-scrollbar"
+        >
+          <div className="max-w-7xl w-full mx-auto">
+            {children}
+          </div>
         </main>
       </div>
     </div>

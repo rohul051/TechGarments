@@ -24,6 +24,7 @@ import {
   ADMIN_SETTINGS_EVENT,
   buildAdminProfile,
   DEFAULT_ADMIN_PLATFORM_SETTINGS,
+  formatGarmentDate,
   getCurrencySymbol,
   loadAdminPlatformSettings,
   saveAdminPlatformSettings,
@@ -53,6 +54,9 @@ export interface AdminFactoryRecord {
   moq: number;
   processes: string[];
   products: string[];
+  workerCount: number;
+  productionLines: number;
+  machineInformation: string;
   coverPhotoURL: string;
   verified: boolean;
   updatedAt: string;
@@ -69,6 +73,7 @@ export interface AdminBuyerRecord {
   website: string;
   photoURL: string;
   updatedAt: string;
+  status: "Active" | "Suspended";
 }
 
 export interface AdminUserRecord {
@@ -166,6 +171,7 @@ interface AdminDataContextValue {
   isRefreshing: boolean;
   lastRefreshed: string;
   toggleFactoryVerification: (factoryKey: string) => void;
+  toggleBuyerStatus: (buyerKey: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: (ids: string[]) => void;
   saveAdminProfile: (nextProfile: AdminProfileDetails) => Promise<string>;
@@ -179,6 +185,7 @@ interface AdminDataContextValue {
 }
 
 const ADMIN_VERIFICATIONS_KEY = "techgarments_admin_factory_verifications";
+const ADMIN_BUYER_STATUSES_KEY = "techgarments_admin_buyer_statuses";
 const ADMIN_READ_NOTIFS_KEY = "techgarments_admin_read_notifications";
 
 function getText(value: unknown): string {
@@ -207,6 +214,25 @@ function loadVerificationOverrides(): Record<string, boolean> {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadBuyerStatuses(): Record<string, "Active" | "Suspended"> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(ADMIN_BUYER_STATUSES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, "Active" | "Suspended"> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === "Active" || v === "Suspended") {
+        result[k] = v;
+      }
+    }
+    return result;
   } catch {
     return {};
   }
@@ -299,6 +325,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
   const [hasMounted, setHasMounted] = useState(false);
   const [localAccountsVersion, setLocalAccountsVersion] = useState(0);
   const [verificationOverrides, setVerificationOverrides] = useState<Record<string, boolean>>({});
+  const [buyerStatusOverrides, setBuyerStatusOverrides] = useState<Record<string, "Active" | "Suspended">>({});
   const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
   const [platformSettings, setPlatformSettings] = useState<AdminPlatformSettings>(() => ({
     ...DEFAULT_ADMIN_PLATFORM_SETTINGS,
@@ -328,6 +355,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     const matchingAccount = findAccount(activeEmail);
     setHasMounted(true);
     setVerificationOverrides(loadVerificationOverrides());
+    setBuyerStatusOverrides(loadBuyerStatuses());
     setReadNotifIds(loadReadNotificationIds());
     setPlatformSettings(loadAdminPlatformSettings());
     setAdminTheme(currentUser?.theme || matchingAccount?.theme || loadSavedWorkspaceTheme("admin", activeEmail));
@@ -482,6 +510,20 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
       const next = { ...prev, [factoryKey]: !(prev[factoryKey] ?? false) };
       try {
         localStorage.setItem(ADMIN_VERIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleBuyerStatus = useCallback((buyerKey: string) => {
+    setBuyerStatusOverrides((prev) => {
+      const current = prev[buyerKey] ?? "Active";
+      const nextStatus: "Active" | "Suspended" = current === "Suspended" ? "Active" : "Suspended";
+      const next: Record<string, "Active" | "Suspended"> = { ...prev, [buyerKey]: nextStatus };
+      try {
+        localStorage.setItem(ADMIN_BUYER_STATUSES_KEY, JSON.stringify(next));
       } catch {
         // ignore storage errors
       }
@@ -730,6 +772,9 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         moq: Number(remote.moq) || 0,
         processes: getStringArray(remote.processes),
         products,
+        workerCount: Number(remote.workerCount) || 0,
+        productionLines: Number(remote.productionLines) || 0,
+        machineInformation: getText(remote.machineInformation),
         coverPhotoURL: getText(remote.coverPhotoURL),
         verified:
           verificationOverrides[key] ??
@@ -764,6 +809,9 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         moq: acc.moq ?? existing?.moq ?? 0,
         processes: acc.processes?.length ? acc.processes : existing?.processes ?? [],
         products,
+        workerCount: acc.workerCount ?? existing?.workerCount ?? 0,
+        productionLines: acc.productionLines ?? existing?.productionLines ?? 0,
+        machineInformation: acc.machineInformation || existing?.machineInformation || "",
         coverPhotoURL: acc.coverPhotoURL || existing?.coverPhotoURL || "",
         verified:
           verificationOverrides[key] ??
@@ -792,6 +840,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         website: getText(remote.website),
         photoURL: getText(remote.photoURL),
         updatedAt: getText(remote.updatedAt),
+        status: buyerStatusOverrides[key] ?? "Active",
       });
     }
     for (const acc of localAccounts) {
@@ -811,6 +860,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         website: acc.website || existing?.website || "",
         photoURL: acc.photoURL || existing?.photoURL || "",
         updatedAt: existing?.updatedAt || "",
+        status: buyerStatusOverrides[key] ?? existing?.status ?? "Active",
       });
     }
     const buyers = [...buyerMap.values()];
@@ -856,7 +906,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         role: "BUYER",
         companyName: b.companyName,
         country: b.country,
-        status: "Active",
+        status: b.status,
       });
     }
     for (const acc of localAccounts) {
@@ -892,7 +942,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         category: getText(specs.category) || getText(row.productType) || "Apparel",
         quantityText: qtyNum > 0 ? `${qtyNum.toLocaleString()} pcs` : "Not specified",
         quantityNum: qtyNum,
-        deadline: getText(row.targetDeliveryDate) || getText(row.deadline) || "Not specified",
+        deadline: formatGarmentDate(getText(row.targetDeliveryDate) || getText(row.deadline)),
         location: getText(row.location) || "Not specified",
         budget: row.targetPricePerUnit != null ? String(row.targetPricePerUnit) : "",
         status: getText(row.status) || "PENDING_QUOTE",
@@ -914,7 +964,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         category: getText(row.category) || existing?.category || "Apparel",
         quantityText: getText(row.quantity) || existing?.quantityText || "Not specified",
         quantityNum: qtyNum || existing?.quantityNum || 0,
-        deadline: getText(row.deadline) || existing?.deadline || "Not specified",
+        deadline: formatGarmentDate(getText(row.deadline) || existing?.deadline),
         location: getText(row.location) || existing?.location || "Not specified",
         budget: getText(row.budget) || existing?.budget || "",
         status: getText(row.status) || existing?.status || "Matching",
@@ -980,7 +1030,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         productType: getText(row.productType) || "Apparel",
         quantityText: getText(row.quantity) || `${qtyNum.toLocaleString()} pcs`,
         quantityNum: qtyNum,
-        targetDeliveryDate: getText(row.targetDeliveryDate) || "Not specified",
+        targetDeliveryDate: formatGarmentDate(getText(row.targetDeliveryDate)),
         pricePerUnit: price,
         currency: getText(row.currency) || "USD",
         totalValue: qtyNum * price,
@@ -1434,6 +1484,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     localQuotes,
     localOrders,
     verificationOverrides,
+    buyerStatusOverrides,
     readNotifIds,
     platformSettings,
   ]);
@@ -1448,6 +1499,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
         isRefreshing,
         lastRefreshed,
         toggleFactoryVerification,
+        toggleBuyerStatus,
         markNotificationRead,
         markAllNotificationsRead,
         saveAdminProfile,

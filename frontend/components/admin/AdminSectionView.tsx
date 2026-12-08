@@ -5,25 +5,39 @@ import Link from "next/link";
 import {
   ArrowLeft,
   BadgeCheck,
-  CheckCircle2,
-  Clock3,
   Factory,
   FileText,
-  PackageCheck,
   RefreshCw,
   Search,
-  ShoppingBag,
   Users,
 } from "lucide-react";
-import { formatPaymentTermsLabel, getCurrencySymbol } from "@/lib/adminSettings";
 import { useAdminData } from "./AdminDataContext";
 import { AnalyticsCharts } from "./AnalyticsCharts";
-import { RecentActivity } from "./RecentActivity";
 import { AdminSettingsPage } from "./AdminSettingsPage";
+import {
+  AdminAiMonitoringView,
+  AdminAuditLogsView,
+  AdminDisputesView,
+  AdminReviewsView,
+} from "./AdminGovernanceViews";
+import {
+  AdminContractsView,
+  AdminOrdersView,
+  AdminPaymentsView,
+  AdminProductionView,
+  AdminQualityControlView,
+  AdminShipmentsView,
+} from "./AdminWorkflowTables";
+import { AdminBuyersView } from "./AdminBuyersView";
+import {
+  AdminResourcesView,
+  AdminVerificationsView,
+} from "./AdminResourceAndVerificationViews";
 import { adminSectionRoutesMeta } from "@/lib/adminNavigation";
 
 export function AdminSectionView({ section }: { section: string }) {
   const {
+    adminProfile,
     factories,
     buyers,
     users,
@@ -34,6 +48,7 @@ export function AdminSectionView({ section }: { section: string }) {
     totalOrderValue,
     platformSettings,
     toggleFactoryVerification,
+    toggleBuyerStatus,
     markNotificationRead,
     markAllNotificationsRead,
     refreshAll,
@@ -85,14 +100,12 @@ export function AdminSectionView({ section }: { section: string }) {
         </div>
       </div>
 
-      {(section === "factories" || section === "verifications" || section === "resources") && (
+      {section === "factories" && (
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
               <Factory className="w-4 h-4 text-[#16A36A]" />
-              {section === "verifications"
-                ? `Factory Compliance & Verification Queue (${factories.length})`
-                : `Registered Factories (${factories.length})`}
+              Registered Factories ({factories.length})
             </h2>
             <span className="text-xs text-slate-500">
               {factories.filter((f) => f.verified).length} verified ·{" "}
@@ -177,63 +190,31 @@ export function AdminSectionView({ section }: { section: string }) {
         </div>
       )}
 
+      {section === "verifications" && (
+        <AdminVerificationsView
+          factories={factories}
+          queryText={queryText}
+          platformSettings={platformSettings}
+          toggleFactoryVerification={toggleFactoryVerification}
+        />
+      )}
+
+      {section === "resources" && (
+        <AdminResourcesView
+          factories={factories}
+          orders={orders}
+          queryText={queryText}
+        />
+      )}
+
       {section === "buyers" && (
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 text-[#16A36A]" />
-              Registered Buyers ({buyers.length})
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-5 py-3">Brand / Buyer</th>
-                  <th className="px-5 py-3">Contact</th>
-                  <th className="px-5 py-3">Type</th>
-                  <th className="px-5 py-3">Country</th>
-                  <th className="px-5 py-3">RFQs</th>
-                  <th className="px-5 py-3">Orders</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {buyers
-                  .filter((b) =>
-                    !q || `${b.companyName} ${b.fullName} ${b.email} ${b.country}`.toLowerCase().includes(q),
-                  )
-                  .map((buyer) => {
-                    const buyerRfqs = rfqs.filter(
-                      (r) => r.buyerEmail === buyer.email || r.buyerId === buyer.id,
-                    ).length;
-                    const buyerOrders = orders.filter(
-                      (o) => o.buyerEmail === buyer.email || o.buyerId === buyer.id,
-                    ).length;
-                    return (
-                      <tr key={buyer.email || buyer.id} className="hover:bg-slate-50/70">
-                        <td className="px-5 py-3.5">
-                          <div className="font-semibold text-[#102B46]">{buyer.companyName}</div>
-                          <div className="text-[11px] text-slate-400">{buyer.email}</div>
-                        </td>
-                        <td className="px-5 py-3.5 text-slate-700">{buyer.fullName}</td>
-                        <td className="px-5 py-3.5 text-slate-600">{buyer.buyerType}</td>
-                        <td className="px-5 py-3.5 text-slate-600">{buyer.country}</td>
-                        <td className="px-5 py-3.5 font-semibold text-[#102B46]">{buyerRfqs}</td>
-                        <td className="px-5 py-3.5 font-semibold text-[#16A36A]">{buyerOrders}</td>
-                      </tr>
-                    );
-                  })}
-                {buyers.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-10 text-center text-slate-500">
-                      No buyers registered yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <AdminBuyersView
+          buyers={buyers}
+          rfqs={rfqs}
+          orders={orders}
+          queryText={queryText}
+          toggleBuyerStatus={toggleBuyerStatus}
+        />
       )}
 
       {section === "rfqs" && (
@@ -363,87 +344,58 @@ export function AdminSectionView({ section }: { section: string }) {
         </div>
       )}
 
-      {(section === "orders" ||
-        section === "production" ||
-        section === "contracts" ||
-        section === "quality-control" ||
-        section === "shipments" ||
-        section === "payments") && (
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
-              <PackageCheck className="w-4 h-4 text-[#16A36A]" />
-              Platform Orders &amp; Value ({orders.length})
-            </h2>
-            <span className="text-xs font-semibold text-[#16A36A]">
-              Total Active Value: {getCurrencySymbol(platformSettings.defaultCurrency)}
-              {totalOrderValue.toLocaleString("en-US", { maximumFractionDigits: 2 })} ({platformSettings.commissionRate}% fee ·{" "}
-              {formatPaymentTermsLabel(platformSettings.defaultPaymentTerms)})
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-5 py-3">Order ID</th>
-                  <th className="px-5 py-3">Buyer</th>
-                  <th className="px-5 py-3">Factory</th>
-                  <th className="px-5 py-3">Product &amp; Qty</th>
-                  <th className="px-5 py-3">Total Value</th>
-                  <th className="px-5 py-3">Delivery Target</th>
-                  <th className="px-5 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {orders
-                  .filter((o) => !q || `${o.id} ${o.buyerName} ${o.factoryName} ${o.product}`.toLowerCase().includes(q))
-                  .map((order) => (
-                    <tr key={order.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5">
-                        <div className="font-mono text-[11px] font-semibold text-[#102B46]">{order.id}</div>
-                        <div className="text-[11px] text-slate-400">{order.requestId}</div>
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-700">{order.buyerName}</td>
-                      <td className="px-5 py-3.5 font-semibold text-slate-800">{order.factoryName}</td>
-                      <td className="px-5 py-3.5 text-slate-700">
-                        {order.product} · {order.quantityText}
-                      </td>
-                      <td className="px-5 py-3.5 font-semibold text-[#102B46]">
-                        {order.currency} {order.totalValue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-600">{order.targetDeliveryDate}</td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            order.status === "CONFIRMED"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : order.status === "PENDING_FACTORY_CONFIRMATION"
-                                ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                : "bg-rose-50 text-rose-700 border border-rose-200"
-                          }`}
-                        >
-                          {order.status === "CONFIRMED" ? (
-                            <><CheckCircle2 className="w-3 h-3" /> Confirmed</>
-                          ) : order.status === "PENDING_FACTORY_CONFIRMATION" ? (
-                            <><Clock3 className="w-3 h-3" /> Awaiting Factory</>
-                          ) : (
-                            "Cancelled"
-                          )}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                {orders.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
-                      No orders placed yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {section === "contracts" && (
+        <AdminContractsView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
+      )}
+
+      {section === "orders" && (
+        <AdminOrdersView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
+      )}
+
+      {section === "shipments" && (
+        <AdminShipmentsView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
+      )}
+
+      {section === "payments" && (
+        <AdminPaymentsView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
+      )}
+
+      {section === "production" && (
+        <AdminProductionView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
+      )}
+
+      {section === "quality-control" && (
+        <AdminQualityControlView
+          orders={orders}
+          queryText={queryText}
+          totalOrderValue={totalOrderValue}
+          platformSettings={platformSettings}
+        />
       )}
 
       {section === "administrators" && (
@@ -527,10 +479,45 @@ export function AdminSectionView({ section }: { section: string }) {
 
       {section === "analytics" && <AnalyticsCharts />}
 
-      {(section === "audit-logs" ||
-        section === "disputes" ||
-        section === "reviews" ||
-        section === "ai-monitoring") && <RecentActivity />}
+      {section === "disputes" && (
+        <AdminDisputesView
+          orders={orders}
+          queryText={queryText}
+          adminProfile={adminProfile}
+        />
+      )}
+
+      {section === "reviews" && (
+        <AdminReviewsView
+          orders={orders}
+          queryText={queryText}
+          adminProfile={adminProfile}
+        />
+      )}
+
+      {section === "ai-monitoring" && (
+        <AdminAiMonitoringView
+          orders={orders}
+          rfqs={rfqs}
+          quotes={quotes}
+          factories={factories}
+          buyers={buyers}
+          platformSettings={platformSettings}
+          queryText={queryText}
+          adminProfile={adminProfile}
+        />
+      )}
+
+      {section === "audit-logs" && (
+        <AdminAuditLogsView
+          orders={orders}
+          factories={factories}
+          rfqs={rfqs}
+          platformSettings={platformSettings}
+          adminProfile={adminProfile}
+          queryText={queryText}
+        />
+      )}
 
       {section === "settings" && <AdminSettingsPage />}
     </div>
