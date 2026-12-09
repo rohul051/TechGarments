@@ -11,7 +11,7 @@ import {
   ShoppingBag,
   UserRound,
 } from "lucide-react";
-import { register } from "@/lib/auth";
+import { AccountAlreadyExistsError, register } from "@/lib/auth";
 import type { Role } from "@/types/user";
 import {
   FormField,
@@ -171,6 +171,13 @@ export function UnifiedRegisterForm({
       }, 1200);
     } catch (err) {
       console.error("Registration error:", err);
+      if (err instanceof AccountAlreadyExistsError) {
+        setIsSubmitting(false);
+        router.replace(
+          `/login?existing=true&email=${encodeURIComponent(email)}&role=${selectedRole}`,
+        );
+        return;
+      }
       setPasswordError(err instanceof Error ? err.message : "Failed to create account. Please try again.");
       setIsSubmitting(false);
     }

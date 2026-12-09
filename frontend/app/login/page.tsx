@@ -33,6 +33,7 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const registeredParam = searchParams.get("registered");
+  const existingParam = searchParams.get("existing");
   const deletedParam = searchParams.get("deleted");
   const emailParam = searchParams.get("email");
   const roleParam = searchParams.get("role");
@@ -44,6 +45,8 @@ function LoginForm() {
   const [successMessage, setSuccessMessage] = useState<string | null>(() =>
     registeredParam === "true"
       ? "Account created successfully! Please sign in with your registered email address and password."
+      : existingParam === "true"
+        ? "An account already uses this email. Sign in to continue."
       : deletedParam === "true"
         ? "Your account has been permanently deleted."
         : null,

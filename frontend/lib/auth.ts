@@ -45,6 +45,13 @@ export interface AccountRecord {
 const STORAGE_USERS_KEY = 'techgarments_registered_users';
 const STORAGE_CURRENT_USER_KEY = 'user';
 
+export class AccountAlreadyExistsError extends Error {
+  constructor() {
+    super('An account with this email address already exists. Please sign in instead.');
+    this.name = 'AccountAlreadyExistsError';
+  }
+}
+
 function isRole(value: unknown): value is Role {
   return value === 'BUYER' || value === 'FACTORY' || value === 'ADMIN';
 }
@@ -322,7 +329,7 @@ export async function register(accountData: AccountRecord): Promise<User> {
   } catch (firebaseError: unknown) {
     const code = getFirebaseErrorCode(firebaseError);
     if (code === 'auth/email-already-in-use') {
-      throw new Error('An account with this email address already exists. Please sign in instead.');
+      throw new AccountAlreadyExistsError();
     }
     if (code === 'auth/invalid-email') {
       throw new Error('Please enter a valid email address.');
@@ -333,7 +340,7 @@ export async function register(accountData: AccountRecord): Promise<User> {
 
     // Fallback to local registration only when offline or Firebase config is unreachable
     if (findAccount(email)) {
-      throw new Error('An account with this email address already exists. Please sign in instead.');
+      throw new AccountAlreadyExistsError();
     }
     console.warn('[Firebase Auth/Firestore] Falling back to local registration:', firebaseError);
   }
