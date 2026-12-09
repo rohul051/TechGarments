@@ -18,7 +18,7 @@ export function Brand() {
   return (
     <Link className="brand-lockup" href="/Register" aria-label="Threadline home">
       <span className="brand-mark"><Shirt size={19} strokeWidth={1.9} /></span>
-      <span className="brand-name">threadline<span>.</span></span>
+      <span className="brand-name">TechGarments<span></span></span>
     </Link>
   );
 }

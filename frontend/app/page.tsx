@@ -176,10 +176,10 @@ function BrandMark({ inverse = false }: { inverse?: boolean }) {
     <Link
       className={`market-brand${inverse ? " market-brand-inverse" : ""}`}
       href="/"
-      aria-label="GarmentConnect home"
+      aria-label="TechGarments home"
     >
       <span className="market-brand-icon"><Shirt size={19} strokeWidth={2.2} /></span>
-      <span>GarmentConnect<span className="market-brand-period">.</span></span>
+      <span>TechGarments</span>
     </Link>
   );
 }

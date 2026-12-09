@@ -97,9 +97,9 @@ function LoginForm() {
   return (
     <main className="login-experience">
       <section className="login-brand-panel">
-        <Link className="login-brand" href="/" aria-label="GarmentConnect home">
+        <Link className="login-brand" href="/" aria-label="TechGarments home">
           <span className="login-brand-mark"><Shirt size={19} /></span>
-          <span>GarmentConnect<span className="login-brand-dot">.</span></span>
+          <span>TechGarments</span>
         </Link>
 
         <div className="login-brand-copy">
@@ -141,7 +141,7 @@ function LoginForm() {
         <div className="login-mobile-brand">
           <Link className="login-brand" href="/">
             <span className="login-brand-mark"><Shirt size={19} /></span>
-            <span>GarmentConnect<span className="login-brand-dot">.</span></span>
+            <span>TechGarments</span>
           </Link>
         </div>
 
