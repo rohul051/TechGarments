@@ -31,6 +31,13 @@ import {
 } from "@/lib/adminSettings";
 import { loadSavedWorkspaceTheme, persistWorkspaceTheme } from "@/lib/buyerSettings";
 import { auth, db } from "@/lib/firebase";
+import {
+  CERTIFICATE_CHANNEL_NAME,
+  CERTIFICATE_UPDATED_EVENT,
+  evaluateCertificateStatus,
+  loadVerificationCertificates,
+  type VerificationCertificateRecord,
+} from "@/lib/verificationCertificates";
 import type { AdminPlatformSettings, AdminProfileDetails, BuyerTheme } from "@/types/user";
 import type {
   AdminNotification,
@@ -335,6 +342,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
   const [localRfqs, setLocalRfqs] = useState<Record<string, unknown>[]>([]);
   const [localQuotes, setLocalQuotes] = useState<Record<string, unknown>[]>([]);
   const [localOrders, setLocalOrders] = useState<Record<string, unknown>[]>([]);
+  const [submittedCertificates, setSubmittedCertificates] = useState<VerificationCertificateRecord[]>([]);
 
   const [remoteFactories, setRemoteFactories] = useState<Record<string, unknown>[]>([]);
   const [remoteBuyers, setRemoteBuyers] = useState<Record<string, unknown>[]>([]);
@@ -345,10 +353,11 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
   const [lastRefreshed, setLastRefreshed] = useState("Just now");
 
   const reloadLocalStores = useCallback(async () => {
-    const [reqs, quotesRows, orderRows] = await Promise.all([
+    const [reqs, quotesRows, orderRows, certRows] = await Promise.all([
       readIndexedDbStore("garmentconnect-production-requests", "requests"),
       readIndexedDbStore("garmentconnect-production-quotes", "quotes"),
       readIndexedDbStore("garmentconnect-orders", "orders"),
+      loadVerificationCertificates(),
     ]);
     const currentUser = getUser();
     const activeEmail = currentUser?.email?.trim().toLowerCase() || "admin@techgarments.com";
@@ -362,6 +371,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     setLocalRfqs(reqs);
     setLocalQuotes(quotesRows);
     setLocalOrders(orderRows);
+    setSubmittedCertificates(certRows);
     setLocalAccountsVersion((v) => v + 1);
   }, []);
 
@@ -406,6 +416,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("garmentconnect:production-requests-updated", handleIndexedDbChange);
     window.addEventListener("garmentconnect:quotes-updated", handleIndexedDbChange);
     window.addEventListener("garmentconnect:orders-updated", handleIndexedDbChange);
+    window.addEventListener(CERTIFICATE_UPDATED_EVENT, handleIndexedDbChange);
     window.addEventListener(ADMIN_SETTINGS_EVENT, handlePlatformSettingsChange);
 
     const requestChannel = typeof BroadcastChannel !== "undefined"
@@ -420,6 +431,9 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     const usersChannel = typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("garmentconnect-registered-users")
       : null;
+    const certChannel = typeof BroadcastChannel !== "undefined"
+      ? new BroadcastChannel(CERTIFICATE_CHANNEL_NAME)
+      : null;
     const adminSettingsChannel = typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel(ADMIN_SETTINGS_CHANNEL)
       : null;
@@ -428,6 +442,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     if (quoteChannel) quoteChannel.onmessage = handleIndexedDbChange;
     if (orderChannel) orderChannel.onmessage = handleIndexedDbChange;
     if (usersChannel) usersChannel.onmessage = handleAccountsChange;
+    if (certChannel) certChannel.onmessage = handleIndexedDbChange;
     if (adminSettingsChannel) adminSettingsChannel.onmessage = handlePlatformSettingsChange;
 
     // Public factories directory (always readable under firestore.rules)
@@ -491,11 +506,13 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("garmentconnect:production-requests-updated", handleIndexedDbChange);
       window.removeEventListener("garmentconnect:quotes-updated", handleIndexedDbChange);
       window.removeEventListener("garmentconnect:orders-updated", handleIndexedDbChange);
+      window.removeEventListener(CERTIFICATE_UPDATED_EVENT, handleIndexedDbChange);
       window.removeEventListener(ADMIN_SETTINGS_EVENT, handlePlatformSettingsChange);
       requestChannel?.close();
       quoteChannel?.close();
       orderChannel?.close();
       usersChannel?.close();
+      certChannel?.close();
       adminSettingsChannel?.close();
       stopFactories();
       stopBuyers();
@@ -1413,7 +1430,20 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     ].sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""));
 
     // 13. Real Notifications built from current state
+    const pendingCertSubmissions = submittedCertificates.filter(
+      (cert) => evaluateCertificateStatus(cert.expiryDate, cert.reviewStatus).label === "Pending Review",
+    );
+
     const notifications: AdminNotification[] = [
+      ...pendingCertSubmissions.slice(0, 4).map((cert) => ({
+        id: `notif-cert-${cert.id}`,
+        title: `Certificate Review Pending: ${cert.factoryName}`,
+        description: `${cert.certificateType} issued by ${cert.authority} is awaiting verification approval.`,
+        type: "verification" as const,
+        unread: !readNotifIds.includes(`notif-cert-${cert.id}`),
+        time: formatRelativeTime(cert.submittedAt),
+        href: "/admin/verifications",
+      })),
       ...pendingOrders.slice(0, 3).map((o) => ({
         id: `notif-order-${o.id}`,
         title: `Order Awaiting Factory Confirmation (${o.id})`,
@@ -1447,7 +1477,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     const sidebarBadges: Record<string, string | number | undefined> = {
       factories: factories.length || undefined,
       buyers: buyers.length || undefined,
-      verifications: pendingFactories.length || undefined,
+      verifications: pendingFactories.length + pendingCertSubmissions.length || undefined,
       rfqs: rfqs.length || undefined,
       quotations: quotes.length || undefined,
       orders: orders.filter((o) => o.status !== "CANCELLED").length || undefined,
@@ -1483,6 +1513,7 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     localRfqs,
     localQuotes,
     localOrders,
+    submittedCertificates,
     verificationOverrides,
     buyerStatusOverrides,
     readNotifIds,

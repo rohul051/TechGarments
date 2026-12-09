@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   BadgeCheck,
   CheckCircle2,
   ClipboardList,
   Clock3,
   Download,
+  Eye,
   Factory,
   FileCheck2,
   FileSpreadsheet,
@@ -16,7 +17,17 @@ import {
   ShieldCheck,
   Users,
   X,
+  XCircle,
 } from "lucide-react";
+import {
+  evaluateCertificateStatus,
+  formatCertificateFileSize,
+  loadVerificationCertificates,
+  subscribeVerificationCertificates,
+  updateVerificationCertificateStatus,
+  type CertificateReviewStatus,
+  type VerificationCertificateRecord,
+} from "@/lib/verificationCertificates";
 import type { AdminPlatformSettings } from "@/types/user";
 import type { AdminFactoryRecord, AdminOrderRecord } from "./AdminDataContext";
 
@@ -134,6 +145,53 @@ function DocStatusBadge({ status }: { status: ComplianceDocStatus }) {
   );
 }
 
+function SubmissionQueueBadge({
+  label,
+}: {
+  label: "Verified" | "Pending Review" | "Rejected" | "Expired" | "Expiring soon";
+}) {
+  const styles: Record<typeof label, string> = {
+    Verified: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    "Pending Review": "bg-amber-50 text-amber-700 border-amber-200",
+    "Expiring soon": "bg-amber-50 text-amber-700 border-amber-200",
+    Rejected: "bg-rose-50 text-rose-700 border-rose-200",
+    Expired: "bg-rose-50 text-rose-700 border-rose-200",
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${styles[label]}`}
+    >
+      {label === "Verified" ? (
+        <CheckCircle2 className="w-3 h-3" />
+      ) : label === "Rejected" || label === "Expired" ? (
+        <XCircle className="w-3 h-3" />
+      ) : (
+        <Clock3 className="w-3 h-3" />
+      )}
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function downloadSubmittedCertificate(cert: VerificationCertificateRecord) {
+  if (!cert.fileDataUrl || typeof window === "undefined") return;
+  const link = document.createElement("a");
+  link.href = cert.fileDataUrl;
+  link.download = cert.fileName || `${cert.certificateType.toLowerCase().replace(/\s+/g, "-")}-certificate`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+function mapSubmissionToComplianceStatus(
+  cert: VerificationCertificateRecord,
+): ComplianceDocStatus {
+  const display = evaluateCertificateStatus(cert.expiryDate, cert.reviewStatus);
+  if (display.label === "Verified" || display.label === "Expiring soon") return "Verified";
+  if (display.label === "Rejected" || display.label === "Expired") return "Flagged";
+  return "Uploaded";
+}
+
 // =========================================================================
 // 1. VERIFICATION CENTER (/admin/verifications)
 // =========================================================================
@@ -152,28 +210,123 @@ export function AdminVerificationsView({
   const [filterMode, setFilterMode] = useState<"all" | "pending" | "verified">("all");
   const [reviewKey, setReviewKey] = useState<string | null>(null);
 
+  const [submittedCerts, setSubmittedCerts] = useState<VerificationCertificateRecord[]>([]);
+  const [queueFilter, setQueueFilter] = useState<"all" | "pending" | "reviewed">("all");
+  const [previewCert, setPreviewCert] = useState<VerificationCertificateRecord | null>(null);
+  const [certReviewNotes, setCertReviewNotes] = useState("");
+  const [certDecisionSaving, setCertDecisionSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadQueue = async () => {
+      const items = await loadVerificationCertificates();
+      if (active) setSubmittedCerts(items);
+    };
+    void loadQueue();
+    const unsubscribe = subscribeVerificationCertificates(() => {
+      void loadQueue();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  async function handleCertificateDecision(
+    cert: VerificationCertificateRecord,
+    nextStatus: CertificateReviewStatus,
+    customNotes?: string,
+  ) {
+    if (certDecisionSaving) return;
+    setCertDecisionSaving(true);
+    try {
+      const resolvedNotes =
+        customNotes?.trim() ||
+        cert.reviewNotes ||
+        (nextStatus === "Verified"
+          ? "Verified by Compliance Officer."
+          : "Rejected during compliance audit. Please upload an updated valid certificate.");
+
+      await updateVerificationCertificateStatus(cert.id, nextStatus, resolvedNotes);
+
+      const matchedFactory = factories.find(
+        (f) =>
+          (cert.factoryEmail && f.email.toLowerCase() === cert.factoryEmail.toLowerCase()) ||
+          f.companyName.toLowerCase() === cert.factoryName.toLowerCase(),
+      );
+      const overrideKey = matchedFactory
+        ? matchedFactory.email || matchedFactory.id
+        : cert.factoryEmail || cert.factoryKey;
+
+      if (overrideKey) {
+        const mappedDocStatus: ComplianceDocStatus =
+          nextStatus === "Verified" ? "Verified" : "Flagged";
+        if (cert.certificateType === "BGMEA") {
+          saveFactoryAuditOverride(overrideKey, { bgmea: mappedDocStatus });
+        } else if (cert.certificateType === "BSCI") {
+          saveFactoryAuditOverride(overrideKey, { bsci: mappedDocStatus });
+        } else if (cert.certificateType === "Trade License") {
+          saveFactoryAuditOverride(overrideKey, { tradeLicense: mappedDocStatus });
+        }
+      }
+
+      const refreshed = await loadVerificationCertificates();
+      setSubmittedCerts(refreshed);
+      if (previewCert?.id === cert.id) {
+        setPreviewCert(null);
+        setCertReviewNotes("");
+      }
+    } finally {
+      setCertDecisionSaving(false);
+    }
+  }
+
+  function openCertificatePreview(cert: VerificationCertificateRecord) {
+    setPreviewCert(cert);
+    setCertReviewNotes(cert.reviewNotes || "");
+  }
+
   const enriched = factories.map((factory) => {
     const key = factory.email || factory.id;
     const seed = hashSeed(key);
     const override = auditOverrides[key];
+    const factorySubs = submittedCerts.filter(
+      (c) =>
+        (factory.email && c.factoryEmail.toLowerCase() === factory.email.toLowerCase()) ||
+        c.factoryKey === key ||
+        c.factoryName.toLowerCase() === factory.companyName.toLowerCase(),
+    );
+    const latestByType = (type: VerificationCertificateRecord["certificateType"]) =>
+      factorySubs.find((c) => c.certificateType === type);
 
-    const defaultBgmea: ComplianceDocStatus = factory.verified
-      ? "Verified"
-      : seed % 2 === 0
-        ? "Uploaded"
-        : "Pending";
-    const defaultBsci: ComplianceDocStatus = factory.verified
-      ? "Verified"
-      : seed % 3 === 0
-        ? "Uploaded"
-        : "Pending";
-    const defaultTradeLicense: ComplianceDocStatus = factory.verified
-      ? "Verified"
-      : "Uploaded";
+    const subBgmea = latestByType("BGMEA");
+    const subBsci = latestByType("BSCI");
+    const subTrade = latestByType("Trade License");
+
+    const defaultBgmea: ComplianceDocStatus = subBgmea
+      ? mapSubmissionToComplianceStatus(subBgmea)
+      : factory.verified
+        ? "Verified"
+        : seed % 2 === 0
+          ? "Uploaded"
+          : "Pending";
+    const defaultBsci: ComplianceDocStatus = subBsci
+      ? mapSubmissionToComplianceStatus(subBsci)
+      : factory.verified
+        ? "Verified"
+        : seed % 3 === 0
+          ? "Uploaded"
+          : "Pending";
+    const defaultTradeLicense: ComplianceDocStatus = subTrade
+      ? mapSubmissionToComplianceStatus(subTrade)
+      : factory.verified
+        ? "Verified"
+        : "Uploaded";
 
     return {
       factory,
       key,
+      factorySubs,
       bgmea: override?.bgmea ?? defaultBgmea,
       bsci: override?.bsci ?? defaultBsci,
       tradeLicense: override?.tradeLicense ?? defaultTradeLicense,
@@ -187,6 +340,23 @@ export function AdminVerificationsView({
   });
 
   const q = queryText.trim().toLowerCase();
+  const searchedQueue = submittedCerts.filter(
+    (c) =>
+      !q ||
+      `${c.factoryName} ${c.factoryOwner} ${c.factoryEmail} ${c.certificateType} ${c.name} ${c.authority}`
+        .toLowerCase()
+        .includes(q),
+  );
+  const pendingQueueCount = searchedQueue.filter(
+    (c) => evaluateCertificateStatus(c.expiryDate, c.reviewStatus).label === "Pending Review",
+  ).length;
+  const visibleQueue = searchedQueue.filter((c) => {
+    const label = evaluateCertificateStatus(c.expiryDate, c.reviewStatus).label;
+    if (queueFilter === "pending") return label === "Pending Review";
+    if (queueFilter === "reviewed") return label !== "Pending Review";
+    return true;
+  });
+
   const searched = enriched.filter(
     ({ factory }) =>
       !q ||
@@ -205,7 +375,7 @@ export function AdminVerificationsView({
   const selected = reviewKey ? enriched.find((r) => r.key === reviewKey) : null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Audit Filter Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex p-1 bg-white border border-slate-200 rounded-xl gap-1">
@@ -239,6 +409,142 @@ export function AdminVerificationsView({
           Review SLA Target: <strong>{platformSettings.verificationSlaHours}h</strong> · Audit Mode:{" "}
           {platformSettings.requireAuditBeforeListing ? "Mandatory Pre-Listing" : "Standard"}
         </span>
+      </div>
+
+      {/* Submitted Certificate Review Queue */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-sm font-bold text-[#102B46] flex items-center gap-2">
+              <FileCheck2 className="w-4 h-4 text-[#16A36A]" />
+              Submitted Certificate Queue ({visibleQueue.length})
+            </h2>
+            {pendingQueueCount > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                <Clock3 className="w-3 h-3" />
+                {pendingQueueCount} Pending Review
+              </span>
+            )}
+          </div>
+
+          <div className="inline-flex p-0.5 bg-slate-100 rounded-lg gap-0.5">
+            {[
+              { id: "all" as const, label: `All (${searchedQueue.length})` },
+              { id: "pending" as const, label: `Pending (${pendingQueueCount})` },
+              {
+                id: "reviewed" as const,
+                label: `Reviewed (${searchedQueue.length - pendingQueueCount})`,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setQueueFilter(tab.id)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  queueFilter === tab.id
+                    ? "bg-white text-[#102B46] shadow-2xs"
+                    : "text-slate-600 hover:text-[#102B46]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 uppercase text-[11px]">
+              <tr>
+                <th className="px-5 py-3">Factory</th>
+                <th className="px-5 py-3">Certificate Type</th>
+                <th className="px-5 py-3">Issuing Body</th>
+                <th className="px-5 py-3">Expiry Date</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visibleQueue.map((cert) => {
+                const displayState = evaluateCertificateStatus(cert.expiryDate, cert.reviewStatus);
+                return (
+                  <tr key={cert.id} className="hover:bg-slate-50/70">
+                    <td className="px-5 py-3.5">
+                      <div className="font-semibold text-[#102B46]">{cert.factoryName}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {cert.factoryOwner} {cert.factoryEmail ? `· ${cert.factoryEmail}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <div className="font-semibold text-[#102B46]">{cert.certificateType}</div>
+                      <div className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                        {cert.fileName} ({formatCertificateFileSize(cert.fileSize)})
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5 text-slate-700">{cert.authority}</td>
+                    <td className="px-5 py-3.5 whitespace-nowrap">
+                      <span
+                        className={
+                          displayState.isExpired
+                            ? "font-semibold text-rose-600"
+                            : "text-slate-700"
+                        }
+                      >
+                        {displayState.formattedExpiry}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <SubmissionQueueBadge label={displayState.label} />
+                    </td>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openCertificatePreview(cert)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-[#102B46] hover:bg-slate-200 transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Preview
+                        </button>
+                        {cert.reviewStatus !== "Verified" && !displayState.isExpired && (
+                          <button
+                            type="button"
+                            disabled={certDecisionSaving}
+                            onClick={() => void handleCertificateDecision(cert, "Verified")}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve
+                          </button>
+                        )}
+                        {cert.reviewStatus !== "Rejected" && (
+                          <button
+                            type="button"
+                            disabled={certDecisionSaving}
+                            onClick={() => void handleCertificateDecision(cert, "Rejected")}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {visibleQueue.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
+                    {submittedCerts.length === 0
+                      ? "No factory certificates uploaded yet. New submissions from Factory Portal → Verification Documents appear here immediately."
+                      : "No submitted certificates match this filter."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Compliance Certificates Table */}
@@ -417,6 +723,44 @@ export function AdminVerificationsView({
               </label>
             </div>
 
+            {selected.factorySubs.length > 0 && (
+              <div className="mt-4 pt-4 border-t border-slate-100">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-2">
+                  Factory Submitted Certificates ({selected.factorySubs.length})
+                </div>
+                <div className="space-y-2">
+                  {selected.factorySubs.map((cert) => {
+                    const st = evaluateCertificateStatus(cert.expiryDate, cert.reviewStatus);
+                    return (
+                      <div
+                        key={cert.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#102B46] truncate">
+                            {cert.certificateType} · {cert.authority}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {st.expirySummary} · {cert.fileName}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <SubmissionQueueBadge label={st.label} />
+                          <button
+                            type="button"
+                            onClick={() => openCertificatePreview(cert)}
+                            className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white border border-slate-200 text-[#102B46] hover:bg-slate-100"
+                          >
+                            Inspect
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="modal-actions flex-wrap">
               <button
                 type="button"
@@ -448,6 +792,134 @@ export function AdminVerificationsView({
                 {selected.factory.verified
                   ? "Revoke Factory Verification"
                   : "Approve Docs & Verify Factory"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Preview & Approve / Reject Submitted Certificate Modal */}
+      {previewCert && (
+        <div
+          className="workspace-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !certDecisionSaving) setPreviewCert(null);
+          }}
+        >
+          <section
+            className="workspace-modal factory-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preview-submitted-cert-title"
+          >
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close certificate preview"
+              disabled={certDecisionSaving}
+              onClick={() => setPreviewCert(null)}
+            >
+              <X size={17} />
+            </button>
+
+            <div className="factory-edit-modal-header">
+              <div className="modal-icon">
+                <FileCheck2 size={20} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 id="preview-submitted-cert-title">
+                    {previewCert.factoryName} · {previewCert.certificateType}
+                  </h2>
+                  <SubmissionQueueBadge
+                    label={
+                      evaluateCertificateStatus(previewCert.expiryDate, previewCert.reviewStatus)
+                        .label
+                    }
+                  />
+                </div>
+                <p>
+                  {previewCert.name} · Issuing Body: {previewCert.authority} ·{" "}
+                  {
+                    evaluateCertificateStatus(previewCert.expiryDate, previewCert.reviewStatus)
+                      .expirySummary
+                  }
+                </p>
+              </div>
+            </div>
+
+            <div className="document-cert-viewer">
+              {previewCert.fileDataUrl ? (
+                previewCert.fileType?.includes("pdf") ||
+                previewCert.fileName.toLowerCase().endsWith(".pdf") ? (
+                  <iframe
+                    src={previewCert.fileDataUrl}
+                    title={previewCert.name}
+                    className="document-viewer-frame"
+                  />
+                ) : (
+                  <div className="document-viewer-image-wrap">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewCert.fileDataUrl}
+                      alt={previewCert.name}
+                      className="document-viewer-image"
+                    />
+                  </div>
+                )
+              ) : (
+                <div className="document-viewer-empty">
+                  <FileCheck2 size={28} />
+                  <b>No Preview Available</b>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4">
+              <label className="workspace-field">
+                <span>Auditor Decision Notes (visible to factory)</span>
+                <textarea
+                  rows={2}
+                  value={certReviewNotes}
+                  onChange={(e) => setCertReviewNotes(e.target.value)}
+                  placeholder="Optional verification feedback or rejection reason..."
+                />
+              </label>
+            </div>
+
+            <div className="modal-actions flex-wrap">
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={certDecisionSaving}
+                onClick={() => downloadSubmittedCertificate(previewCert)}
+              >
+                <Download size={14} /> Download
+              </button>
+              <button
+                type="button"
+                disabled={certDecisionSaving}
+                onClick={() =>
+                  void handleCertificateDecision(previewCert, "Rejected", certReviewNotes)
+                }
+                className="buyer-danger-solid-button"
+              >
+                <XCircle size={14} /> Reject
+              </button>
+              <button
+                type="button"
+                disabled={
+                  certDecisionSaving ||
+                  evaluateCertificateStatus(previewCert.expiryDate, previewCert.reviewStatus)
+                    .isExpired
+                }
+                onClick={() =>
+                  void handleCertificateDecision(previewCert, "Verified", certReviewNotes)
+                }
+                className="workspace-primary-button"
+              >
+                <CheckCircle2 size={14} /> Approve Certificate
               </button>
             </div>
           </section>
