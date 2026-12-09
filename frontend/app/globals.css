@@ -3903,6 +3903,16 @@ a {
   line-height: 1.6;
 }
 
+.workspace-field input[type="range"] {
+  min-height: 37px;
+  padding: 0;
+  border: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  accent-color: #16a36a;
+  cursor: pointer;
+}
+
 .workspace-field input::placeholder,
 .workspace-field textarea::placeholder {
   color: #aab4b7;
