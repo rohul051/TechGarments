@@ -56,6 +56,20 @@ import {
 import { ensureFirebaseAccountSession, findAccount, getRegisteredAccounts, waitForFirebaseUser } from "@/lib/auth";
 import { formatGarmentDate } from "@/lib/adminSettings";
 import { compressCoverImage, loadBuyerSavedFactories, persistBuyerSavedFactories } from "@/lib/buyerSettings";
+import {
+  CERTIFICATE_TYPE_OPTIONS,
+  deleteVerificationCertificate,
+  evaluateCertificateStatus,
+  formatCertificateFileSize,
+  getCertificateDisplayName,
+  loadVerificationCertificates,
+  readCertificateFileAsDataUrl,
+  saveVerificationCertificate,
+  subscribeVerificationCertificates,
+  type CertificateReviewStatus,
+  type CertificateType,
+  type VerificationCertificateRecord,
+} from "@/lib/verificationCertificates";
 import { auth, db } from "@/lib/firebase";
 import type { BuyerProfileDetails, BuyerTheme, FactoryProfileDetails } from "@/types/user";
 import { BuyerSettingsPage } from "./BuyerSettingsPage";
@@ -3534,6 +3548,7 @@ function FactoryGenericPage({
       role="factory"
       onContact={onContact}
       onNavigate={onNavigate}
+      factoryProfile={factoryProfile}
       conversations={conversations}
       storedMessages={storedMessages}
       messageFeedError={messageFeedError}
@@ -3639,6 +3654,7 @@ function UtilityPage({
   onClearPendingChatTarget,
   readMessagesMap = {},
   onMarkConversationRead,
+  factoryProfile,
 }: {
   page: string;
   role: DashboardRole;
@@ -3652,6 +3668,7 @@ function UtilityPage({
   onClearPendingChatTarget?: () => void;
   readMessagesMap?: Record<string, string>;
   onMarkConversationRead?: (conversation: ChatConversation) => void;
+  factoryProfile?: FactoryProfileDetails;
 }) {
   if (page === "Messages" && onSendMessage) {
     return (
@@ -3672,7 +3689,7 @@ function UtilityPage({
   }
   if (page === "Company Profile") return <CompanyProfile onContact={onContact} />;
   if (page === "Reviews & Ratings") return <ReviewsPage />;
-  if (page === "Verification Documents") return <DocumentsPage onContact={onContact} />;
+  if (page === "Verification Documents") return <DocumentsPage factoryProfile={factoryProfile} />;
   if (page === "Settings") return <SettingsPage onContact={onContact} />;
   return <EmptyState title={page} description="This workspace is ready for your next step. Add details or explore the other dashboard tools." action="Back to overview" onAction={() => onNavigate("Overview")} />;
 }
@@ -4409,9 +4426,579 @@ function ReviewsPage() {
   return <><SectionHeading eyebrow="TRUST BUILT TOGETHER" title="Reviews & ratings" description="See what your brand partners have to say about working with your factory." /><div className="workspace-two-col"><section className="workspace-panel review-summary"><span className="review-score">4.9 <Star size={22} fill="currentColor" /></span><span className="review-outof">out of 5</span><span className="review-total">Based on 38 verified reviews</span>{[5, 4, 3, 2, 1].map((star) => <div className="review-rating-row" key={star}><span>{star} <Star size={11} fill="currentColor" /></span><div><i style={{ width: `${star === 5 ? 78 : star === 4 ? 17 : 3}%` }} /></div><small>{star === 5 ? 30 : star === 4 ? 6 : star === 3 ? 2 : 0}</small></div>)}</section><section className="workspace-panel"><SectionHeading title="Recent feedback" /><div className="review-item"><div><b>Northstar Studio</b><span>★★★★★</span></div><p>Excellent communication and beautiful quality. The team was proactive throughout the entire production run.</p><small>Organic cotton tees · Oct 28, 2026</small></div><div className="review-item"><div><b>Fieldwork Goods</b><span>★★★★★</span></div><p>Reliable partner and clear updates at every stage. We&apos;re already planning our next collection.</p><small>Relaxed-fit overshirt · Sep 14, 2026</small></div></section></div></>;
 }
 
-function DocumentsPage({ onContact }: { onContact: (title: string) => void }) {
-  const docs = [{ name: "GOTS Certificate", authority: "Control Union", expiry: "Expires Aug 18, 2027", status: "Verified", tone: "teal" }, { name: "OEKO-TEX® Standard 100", authority: "Hohenstein", expiry: "Expires Nov 30, 2026", status: "Expiring soon", tone: "amber" }, { name: "BSCI Audit Report", authority: "amfori", expiry: "Expires Jan 14, 2027", status: "Verified", tone: "teal" }];
-  return <><SectionHeading eyebrow="TRUST & COMPLIANCE" title="Verification documents" description="Manage the certificates and audits that support your verified profile." action="Upload document" onAction={() => onContact("Upload verification document")} /><div className="document-list workspace-panel">{docs.map((doc) => <article className="document-item" key={doc.name}><span className="document-icon"><FileCheck2 size={19} /></span><span className="document-name"><b>{doc.name}</b><small>{doc.authority} <i>·</i> {doc.expiry}</small></span><StatusBadge tone={doc.tone}>{doc.status}</StatusBadge><button className="icon-quiet" onClick={() => onContact(`View ${doc.name}`)} aria-label={`View ${doc.name}`}><Eye size={16} /></button><button className="icon-quiet" onClick={() => onContact(`Download ${doc.name}`)} aria-label={`Download ${doc.name}`}><Download size={16} /></button></article>)}<button className="document-upload" onClick={() => onContact("Upload verification document")}><Plus size={16} /> Add another certificate</button></div></>;
+type DisplayCertificateItem = {
+  id: string;
+  certificateType: CertificateType;
+  name: string;
+  authority: string;
+  expiryDate: string;
+  reviewStatus: CertificateReviewStatus;
+  reviewNotes?: string;
+  fileName?: string;
+  fileType?: string;
+  fileSize?: number;
+  fileDataUrl?: string;
+  submittedAt?: string;
+  isBaseline?: boolean;
+};
+
+const BASELINE_FACTORY_CERTIFICATES: DisplayCertificateItem[] = [
+  {
+    id: "baseline-gots",
+    certificateType: "GOTS",
+    name: "GOTS Certificate",
+    authority: "Control Union",
+    expiryDate: "2027-08-18",
+    reviewStatus: "Verified",
+    isBaseline: true,
+  },
+  {
+    id: "baseline-oekotex",
+    certificateType: "OEKO-TEX",
+    name: "OEKO-TEX® Standard 100",
+    authority: "Hohenstein",
+    expiryDate: "2026-11-30",
+    reviewStatus: "Verified",
+    isBaseline: true,
+  },
+  {
+    id: "baseline-bsci",
+    certificateType: "BSCI",
+    name: "BSCI Audit Report",
+    authority: "amfori",
+    expiryDate: "2027-01-14",
+    reviewStatus: "Verified",
+    isBaseline: true,
+  },
+];
+
+function triggerCertificateDownload(doc: DisplayCertificateItem) {
+  if (!doc.fileDataUrl || typeof window === "undefined") return false;
+  const link = document.createElement("a");
+  link.href = doc.fileDataUrl;
+  link.download = doc.fileName || `${doc.certificateType.toLowerCase().replace(/\s+/g, "-")}-certificate`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  return true;
+}
+
+function DocumentsPage({ factoryProfile }: { factoryProfile?: FactoryProfileDetails }) {
+  const [submittedCerts, setSubmittedCerts] = useState<VerificationCertificateRecord[]>([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<DisplayCertificateItem | null>(null);
+
+  const [certificateType, setCertificateType] = useState<CertificateType>("BGMEA");
+  const [issuingBody, setIssuingBody] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [statusBanner, setStatusBanner] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const factoryEmail = (factoryProfile?.email || "").trim().toLowerCase();
+  const factoryName = (factoryProfile?.companyName || factoryProfile?.fullName || "Registered Factory").trim();
+  const factoryOwner = (factoryProfile?.fullName || "Factory Representative").trim();
+  const factoryCountry = [factoryProfile?.city, factoryProfile?.country].filter(Boolean).join(", ") || "Not specified";
+  const factoryKey = factoryEmail || factoryName.toLowerCase();
+
+  useEffect(() => {
+    let active = true;
+    const refreshCerts = async () => {
+      const all = await loadVerificationCertificates();
+      if (!active) return;
+      setSubmittedCerts(all);
+    };
+    void refreshCerts();
+    const unsubscribe = subscribeVerificationCertificates(() => {
+      void refreshCerts();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!uploadOpen && !previewDoc) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (previewDoc) {
+        setPreviewDoc(null);
+      } else if (uploadOpen && !submitting) {
+        setUploadOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [uploadOpen, previewDoc, submitting]);
+
+  const ownSubmitted = submittedCerts.filter((item) => {
+    if (factoryEmail && item.factoryEmail) {
+      return item.factoryEmail.toLowerCase() === factoryEmail;
+    }
+    return item.factoryKey === factoryKey || item.factoryName === factoryName;
+  });
+
+  const submittedTypes = new Set(ownSubmitted.map((item) => item.certificateType));
+  const docs: DisplayCertificateItem[] = [
+    ...ownSubmitted.map((item) => ({
+      id: item.id,
+      certificateType: item.certificateType,
+      name: item.name,
+      authority: item.authority,
+      expiryDate: item.expiryDate,
+      reviewStatus: item.reviewStatus,
+      reviewNotes: item.reviewNotes,
+      fileName: item.fileName,
+      fileType: item.fileType,
+      fileSize: item.fileSize,
+      fileDataUrl: item.fileDataUrl,
+      submittedAt: item.submittedAt,
+    })),
+    ...BASELINE_FACTORY_CERTIFICATES.filter((base) => !submittedTypes.has(base.certificateType)),
+  ];
+
+  function openUploadModal(presetType?: CertificateType) {
+    setCertificateType(presetType ?? "BGMEA");
+    setIssuingBody("");
+    setExpiryDate("");
+    setSelectedFile(null);
+    setFormError("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setUploadOpen(true);
+  }
+
+  async function handleSubmitCertificate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+
+    const cleanAuthority = issuingBody.trim();
+    if (!cleanAuthority) {
+      setFormError("Please enter the Issuing Body for this certificate.");
+      return;
+    }
+    if (!expiryDate) {
+      setFormError("Please select the certificate Expiry Date.");
+      return;
+    }
+    if (!selectedFile) {
+      setFormError("Please upload a PDF or image copy of the certificate.");
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError("");
+    try {
+      const fileDataUrl = await readCertificateFileAsDataUrl(selectedFile);
+      const displayName = getCertificateDisplayName(certificateType);
+      const record: VerificationCertificateRecord = {
+        id: `cert-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        factoryKey,
+        factoryEmail,
+        factoryName,
+        factoryOwner,
+        factoryCountry,
+        certificateType,
+        name: displayName,
+        authority: cleanAuthority,
+        expiryDate,
+        fileName: selectedFile.name,
+        fileType: selectedFile.type || (selectedFile.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg"),
+        fileSize: selectedFile.size,
+        fileDataUrl,
+        reviewStatus: "Pending Review",
+        submittedAt: new Date().toISOString(),
+      };
+      await saveVerificationCertificate(record);
+      setUploadOpen(false);
+      setSelectedFile(null);
+      setStatusBanner(
+        `${displayName} submitted as 'Pending Review' and sent to the Admin Verification Center queue.`,
+      );
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : "Could not upload certificate. Please try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRemoveSubmitted(id: string) {
+    await deleteVerificationCertificate(id);
+    if (previewDoc?.id === id) setPreviewDoc(null);
+  }
+
+  const selectedTypeMeta =
+    CERTIFICATE_TYPE_OPTIONS.find((item) => item.value === certificateType) ??
+    CERTIFICATE_TYPE_OPTIONS[0];
+  const pendingCount = docs.filter(
+    (doc) => evaluateCertificateStatus(doc.expiryDate, doc.reviewStatus).label === "Pending Review",
+  ).length;
+
+  return (
+    <>
+      <SectionHeading
+        eyebrow="TRUST & COMPLIANCE"
+        title="Verification documents"
+        description="Manage the certificates and audits that support your verified profile."
+        action="Upload document"
+        onAction={() => openUploadModal()}
+      />
+
+      {statusBanner && (
+        <div className="profile-save-message" role="status">
+          <CheckCircle2 size={16} />
+          <span>{statusBanner}</span>
+        </div>
+      )}
+
+      {pendingCount > 0 && (
+        <div className="request-storage-notice" role="status" style={{ marginBottom: 14 }}>
+          <Clock3 size={15} />
+          <span>
+            {pendingCount} {pendingCount === 1 ? "certificate is" : "certificates are"} currently{" "}
+            <strong>Pending Review</strong> in the Admin Verification Center queue.
+          </span>
+        </div>
+      )}
+
+      <div className="document-list workspace-panel">
+        {docs.map((doc) => {
+          const displayState = evaluateCertificateStatus(doc.expiryDate, doc.reviewStatus);
+          return (
+            <article className="document-item" key={doc.id}>
+              <span className="document-icon">
+                <FileCheck2 size={19} />
+              </span>
+              <span className="document-name">
+                <b>{doc.name}</b>
+                <small>
+                  {doc.authority} <i>·</i> {displayState.expirySummary}
+                  {doc.fileName && (
+                    <>
+                      {" "}
+                      <i>·</i> {doc.fileName}
+                    </>
+                  )}
+                </small>
+                {doc.reviewNotes && (
+                  <small className="document-note">Admin note: {doc.reviewNotes}</small>
+                )}
+              </span>
+              <StatusBadge tone={displayState.tone}>{displayState.label}</StatusBadge>
+              <div className="document-action-group">
+                <button
+                  type="button"
+                  className="icon-quiet"
+                  onClick={() => setPreviewDoc(doc)}
+                  aria-label={`View ${doc.name}`}
+                  title="Preview certificate"
+                >
+                  <Eye size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-quiet"
+                  onClick={() => {
+                    if (!triggerCertificateDownload(doc)) {
+                      setPreviewDoc(doc);
+                    }
+                  }}
+                  aria-label={`Download ${doc.name}`}
+                  title="Download certificate"
+                >
+                  <Download size={16} />
+                </button>
+                {!doc.isBaseline && (
+                  <button
+                    type="button"
+                    className="icon-quiet document-remove-btn"
+                    onClick={() => void handleRemoveSubmitted(doc.id)}
+                    aria-label={`Remove ${doc.name}`}
+                    title="Remove uploaded certificate"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+
+        <button
+          type="button"
+          className="document-upload"
+          onClick={() => openUploadModal()}
+        >
+          <Plus size={16} /> Add another certificate
+        </button>
+      </div>
+
+      {/* Upload Verification Certificate Modal */}
+      {uploadOpen && (
+        <div
+          className="workspace-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !submitting) setUploadOpen(false);
+          }}
+        >
+          <section
+            className="workspace-modal factory-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upload-certificate-modal-title"
+          >
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close certificate upload modal"
+              disabled={submitting}
+              onClick={() => setUploadOpen(false)}
+            >
+              <X size={16} />
+            </button>
+
+            <div className="factory-edit-modal-header">
+              <div className="modal-icon">
+                <Upload size={19} />
+              </div>
+              <div>
+                <h2 id="upload-certificate-modal-title">Upload verification certificate</h2>
+                <p>
+                  Submit your compliance document for admin review. Approved certificates appear on your verified supplier profile.
+                </p>
+              </div>
+            </div>
+
+            <form className="factory-profile-editor factory-edit-modal-form" onSubmit={handleSubmitCertificate}>
+              <div className="request-form-grid">
+                <label className="workspace-field">
+                  <span>Certificate Type *</span>
+                  <select
+                    required
+                    value={certificateType}
+                    onChange={(event) => setCertificateType(event.target.value as CertificateType)}
+                  >
+                    {CERTIFICATE_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} — {opt.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="workspace-field">
+                  <span>Expiry Date *</span>
+                  <input
+                    type="date"
+                    required
+                    value={expiryDate}
+                    onChange={(event) => setExpiryDate(event.target.value)}
+                  />
+                </label>
+
+                <label className="workspace-field field-full">
+                  <span>Issuing Body *</span>
+                  <input
+                    type="text"
+                    required
+                    value={issuingBody}
+                    onChange={(event) => setIssuingBody(event.target.value)}
+                    placeholder={selectedTypeMeta.authorityPlaceholder}
+                  />
+                </label>
+              </div>
+
+              <div className="factory-profile-editor-group">
+                <span className="profile-subhead" style={{ display: "block", marginBottom: 8 }}>
+                  Certificate File (PDF or Image, max 5 MB) *
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,image/gif"
+                  className="sr-only-file"
+                  onChange={(event) => {
+                    const nextFile = event.target.files?.[0] ?? null;
+                    setSelectedFile(nextFile);
+                    setFormError("");
+                  }}
+                />
+                <button
+                  type="button"
+                  className="document-file-dropzone"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={18} />
+                  {selectedFile ? (
+                    <span className="document-file-chosen">
+                      <b>{selectedFile.name}</b>
+                      <small>
+                        {formatCertificateFileSize(selectedFile.size)} · Click to choose a different file
+                      </small>
+                    </span>
+                  ) : (
+                    <span className="document-file-chosen">
+                      <b>Click to select a PDF or image certificate</b>
+                      <small>Accepted formats: PDF, PNG, JPG, WebP, GIF</small>
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {formError && (
+                <div className="profile-edit-error" role="alert">
+                  {formError}
+                </div>
+              )}
+
+              <div className="request-form-footer">
+                <span>
+                  <ShieldCheck size={15} /> Sent straight to Admin Verification Center as Pending Review.
+                </span>
+                <div className="factory-profile-form-actions">
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    disabled={submitting}
+                    onClick={() => setUploadOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="workspace-primary-button"
+                    disabled={submitting}
+                  >
+                    {submitting ? "Submitting..." : <>Submit certificate <Check size={15} /></>}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* Certificate Preview Modal */}
+      {previewDoc && (
+        <div
+          className="workspace-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPreviewDoc(null);
+          }}
+        >
+          <section
+            className="workspace-modal factory-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preview-certificate-modal-title"
+          >
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close certificate preview"
+              onClick={() => setPreviewDoc(null)}
+            >
+              <X size={16} />
+            </button>
+
+            <div className="factory-edit-modal-header">
+              <div className="modal-icon">
+                <FileCheck2 size={19} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 id="preview-certificate-modal-title">{previewDoc.name}</h2>
+                  {(() => {
+                    const st = evaluateCertificateStatus(previewDoc.expiryDate, previewDoc.reviewStatus);
+                    return <StatusBadge tone={st.tone}>{st.label}</StatusBadge>;
+                  })()}
+                </div>
+                <p>
+                  {previewDoc.certificateType} · Issued by {previewDoc.authority} ·{" "}
+                  {evaluateCertificateStatus(previewDoc.expiryDate, previewDoc.reviewStatus).expirySummary}
+                </p>
+              </div>
+            </div>
+
+            <div className="document-cert-viewer">
+              {previewDoc.reviewNotes && (
+                <div className="request-storage-notice" style={{ marginBottom: 12 }}>
+                  <ShieldCheck size={15} />
+                  <span>
+                    <strong>Admin review note:</strong> {previewDoc.reviewNotes}
+                  </span>
+                </div>
+              )}
+
+              {previewDoc.fileDataUrl ? (
+                previewDoc.fileType?.includes("pdf") || previewDoc.fileName?.toLowerCase().endsWith(".pdf") ? (
+                  <iframe
+                    src={previewDoc.fileDataUrl}
+                    title={previewDoc.name}
+                    className="document-viewer-frame"
+                  />
+                ) : (
+                  <div className="document-viewer-image-wrap">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewDoc.fileDataUrl}
+                      alt={previewDoc.name}
+                      className="document-viewer-image"
+                    />
+                  </div>
+                )
+              ) : (
+                <div className="document-viewer-empty">
+                  <FileText size={28} />
+                  <b>Baseline Verified Registry Record</b>
+                  <p>
+                    No scanned copy is attached to this pre-seeded record. Upload a new {previewDoc.certificateType} file anytime to renew or update it.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="cancel-button"
+                onClick={() => setPreviewDoc(null)}
+              >
+                Close
+              </button>
+              {previewDoc.fileDataUrl ? (
+                <button
+                  type="button"
+                  className="workspace-primary-button"
+                  onClick={() => triggerCertificateDownload(previewDoc)}
+                >
+                  <Download size={14} /> Download file
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="workspace-primary-button"
+                  onClick={() => {
+                    const type = previewDoc.certificateType;
+                    setPreviewDoc(null);
+                    openUploadModal(type);
+                  }}
+                >
+                  <Upload size={14} /> Upload updated copy
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
 }
 
 function SettingsPage({ onContact }: { onContact: (title: string) => void }) {
