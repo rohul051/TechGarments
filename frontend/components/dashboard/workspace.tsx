@@ -144,10 +144,136 @@ type DashboardOrder = {
   currency: string;
   terms: string;
   status: "PENDING_FACTORY_CONFIRMATION" | "CONFIRMED" | "CANCELLED";
+  productionStage?: string;
+  productionProgress?: number;
+  productionNotes?: string;
   createdAt: string;
   updatedAt: string;
   isOnline?: boolean;
 };
+
+type ProductionLineOverride = {
+  stage: string;
+  progress: number;
+  note?: string;
+};
+
+const PRODUCTION_OVERRIDES_STORAGE_KEY = "techgarments_factory_production_overrides";
+const ORDERS_SYNC_STORAGE_KEY = "techgarments_orders_sync";
+
+const PRODUCTION_STAGES = [
+  "Pre-production scheduling",
+  "Cutting & preparation",
+  "Sewing in progress",
+  "Quality inspection",
+  "Packing & final dispatch",
+  "Ready to ship",
+  "Completed",
+] as const;
+
+const DEFAULT_FLOOR_STAGES = [
+  "Cutting & preparation",
+  "Sewing in progress",
+  "Quality inspection",
+  "Packing & final dispatch",
+] as const;
+
+function loadProductionLineOverrides(): Record<string, ProductionLineOverride> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(PRODUCTION_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, ProductionLineOverride>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProductionLineOverrides(next: Record<string, ProductionLineOverride>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PRODUCTION_OVERRIDES_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function deriveProductionStatus(stage: string, progress: number, baseStatus: string): string {
+  if (stage === "Completed" || progress >= 100) return "Completed";
+  if (stage === "Ready to ship" || progress >= 95) return "Ready to ship";
+  if (baseStatus === "Awaiting confirmation" && progress <= 10) return baseStatus;
+  return "In production";
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function getOrderProductionSnapshot(
+  order: DashboardOrder,
+  overrides: Record<string, ProductionLineOverride> = {},
+  fallbackStageIndex = 0,
+): {
+  stage: string;
+  progress: number;
+  statusLabel: string;
+  tone: string;
+  note?: string;
+} {
+  const defaultStage =
+    order.status === "CONFIRMED"
+      ? DEFAULT_FLOOR_STAGES[fallbackStageIndex % DEFAULT_FLOOR_STAGES.length]
+      : order.status === "CANCELLED"
+        ? "Order cancelled"
+        : "Pre-production scheduling";
+  const defaultProgress = order.status === "CONFIRMED" ? 35 : 0;
+
+  const override = overrides[order.id];
+  const hasExplicitStage = Boolean(order.productionStage?.trim());
+  const hasExplicitProgress = typeof order.productionProgress === "number";
+
+  const stage =
+    (hasExplicitStage ? order.productionStage?.trim() : undefined) ||
+    override?.stage ||
+    defaultStage;
+  const progress = hasExplicitProgress
+    ? Math.max(0, Math.min(100, Math.round(order.productionProgress as number)))
+    : typeof override?.progress === "number"
+      ? Math.max(0, Math.min(100, Math.round(override.progress)))
+      : defaultProgress;
+  const note = order.productionNotes?.trim() || override?.note;
+
+  if (order.status === "CANCELLED") {
+    return { stage: "Order cancelled", progress: 0, statusLabel: "Cancelled", tone: "amber", note };
+  }
+  if (stage === "Completed" || progress >= 100) {
+    return { stage, progress: 100, statusLabel: "Completed", tone: "teal", note };
+  }
+  if (stage === "Ready to ship" || progress >= 95) {
+    return { stage, progress, statusLabel: "Ready to ship", tone: "teal", note };
+  }
+  if (hasExplicitStage || hasExplicitProgress || Boolean(override)) {
+    if (
+      order.status === "PENDING_FACTORY_CONFIRMATION" &&
+      progress <= 10 &&
+      stage === "Pre-production scheduling"
+    ) {
+      return { stage, progress, statusLabel: "Awaiting factory confirmation", tone: "amber", note };
+    }
+    return { stage, progress, statusLabel: "In production", tone: "blue", note };
+  }
+  if (order.status === "CONFIRMED") {
+    return { stage, progress, statusLabel: "Confirmed", tone: "teal", note };
+  }
+  return { stage, progress, statusLabel: "Awaiting factory confirmation", tone: "amber", note };
+}
 type BuyerQuoteView = {
   id: string;
   factory: string;
@@ -790,16 +916,28 @@ function mergeDashboardOrders(current: DashboardOrder[], incoming: DashboardOrde
       orders.set(order.id, order);
       continue;
     }
+    const existingUpdated = existing.updatedAt || "";
+    const incomingUpdated = order.updatedAt || "";
+    const incomingIsNewer = incomingUpdated.localeCompare(existingUpdated) >= 0;
     const useIncomingStatus =
       order.status === "CONFIRMED" ||
       order.status === "CANCELLED" ||
-      (order.updatedAt || "").localeCompare(existing.updatedAt || "") >= 0;
+      incomingIsNewer;
     orders.set(order.id, {
       ...existing,
       ...order,
       isOnline: Boolean(existing.isOnline || order.isOnline),
       status: useIncomingStatus ? order.status : existing.status,
-      updatedAt: useIncomingStatus ? order.updatedAt : existing.updatedAt,
+      updatedAt: incomingIsNewer ? incomingUpdated : existingUpdated,
+      productionStage: incomingIsNewer
+        ? (order.productionStage ?? existing.productionStage)
+        : (existing.productionStage ?? order.productionStage),
+      productionProgress: incomingIsNewer
+        ? (typeof order.productionProgress === "number" ? order.productionProgress : existing.productionProgress)
+        : (typeof existing.productionProgress === "number" ? existing.productionProgress : order.productionProgress),
+      productionNotes: incomingIsNewer
+        ? (order.productionNotes ?? existing.productionNotes)
+        : (existing.productionNotes ?? order.productionNotes),
     });
   }
   return [...orders.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -807,6 +945,11 @@ function mergeDashboardOrders(current: DashboardOrder[], incoming: DashboardOrde
 
 function notifyOrdersUpdated() {
   if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(ORDERS_SYNC_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // ignore storage errors
+  }
   window.dispatchEvent(new Event("garmentconnect:orders-updated"));
   if (typeof BroadcastChannel !== "undefined") {
     const channel = new BroadcastChannel("garmentconnect-orders");
@@ -1166,6 +1309,13 @@ function toDashboardOrder(data: Record<string, unknown>, documentId: string): Da
   const pricePerUnit = Number(data.pricePerUnit);
   if (!quoteId || !requestId || !Number.isFinite(pricePerUnit) || pricePerUnit <= 0 ||
     !["PENDING_FACTORY_CONFIRMATION", "CONFIRMED", "CANCELLED"].includes(status)) return null;
+  const rawProgress = Number(data.productionProgress);
+  const hasProgress =
+    data.productionProgress !== undefined &&
+    data.productionProgress !== null &&
+    Number.isFinite(rawProgress) &&
+    rawProgress >= 0 &&
+    rawProgress <= 100;
   return {
     id: documentId,
     quoteId,
@@ -1184,6 +1334,9 @@ function toDashboardOrder(data: Record<string, unknown>, documentId: string): Da
     currency: getText(data.currency) || "USD",
     terms: getText(data.terms),
     status: status as DashboardOrder["status"],
+    productionStage: getText(data.productionStage) || undefined,
+    productionProgress: hasProgress ? Math.round(rawProgress) : undefined,
+    productionNotes: getText(data.productionNotes) || undefined,
     createdAt: getText(data.createdAt),
     updatedAt: getText(data.updatedAt),
     isOnline: true,
@@ -1389,6 +1542,7 @@ function BuyerOverview({
   requests,
   quotes,
   orders,
+  productionOverrides = {},
   factories,
   factoriesLoading,
   factoryDirectoryError,
@@ -1402,6 +1556,7 @@ function BuyerOverview({
   requests: BuyerRequestRow[];
   quotes: StoredQuote[];
   orders: DashboardOrder[];
+  productionOverrides?: Record<string, ProductionLineOverride>;
   factories: FactoryCard[];
   factoriesLoading: boolean;
   factoryDirectoryError: string;
@@ -1461,17 +1616,34 @@ function BuyerOverview({
     },
   ];
 
-  const liveOrderCards = activeOrders.map((order) => ({
-    id: order.id,
-    product: order.product,
-    quantity: order.quantity,
-    date: order.targetDeliveryDate || "Not specified",
-    progress: order.status === "CONFIRMED" ? 35 : 10,
-    status: order.status === "CONFIRMED" ? "Confirmed" : "Awaiting factory confirmation",
-    tone: order.status === "CONFIRMED" ? "teal" : "amber",
-  }));
+  const liveOrderCards = activeOrders.map((order, idx) => {
+    const snap = getOrderProductionSnapshot(order, productionOverrides, idx);
+    return {
+      id: order.id,
+      product: order.product,
+      quantity: order.quantity,
+      date: formatGarmentDate(order.targetDeliveryDate, "Not specified"),
+      progress: snap.progress,
+      stage: snap.stage,
+      status: snap.statusLabel,
+      tone: snap.tone,
+    };
+  });
+  const demoOrderCards = orderRows.map((row, idx) => {
+    const override = productionOverrides[row.id];
+    const stage = override?.stage ?? DEFAULT_FLOOR_STAGES[idx % DEFAULT_FLOOR_STAGES.length];
+    const progress = override ? override.progress : row.progress;
+    const status = deriveProductionStatus(stage, progress, row.status);
+    return {
+      ...row,
+      stage,
+      progress,
+      status,
+      tone: progress >= 95 ? "teal" : "blue",
+    };
+  });
   const overviewQuotes = [...quotes.map((quote) => toBuyerQuoteView(quote, orders)), ...quotationRows].slice(0, 3);
-  const overviewOrders = liveOrderCards.length > 0 ? liveOrderCards.slice(0, 4) : orderRows.slice(0, 2);
+  const overviewOrders = liveOrderCards.length > 0 ? liveOrderCards.slice(0, 4) : demoOrderCards.slice(0, 2);
 
   return (
     <>
@@ -1534,7 +1706,7 @@ function BuyerOverview({
             <div className="mini-order" key={order.id} onClick={() => onNavigate("My Orders")} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") onNavigate("My Orders"); }}>
               <div className="mini-order-top"><span className="order-id">{order.id}</span><StatusBadge tone={order.tone}>{order.status}</StatusBadge></div>
               <strong>{order.product}</strong><span>{order.quantity} <span className="order-dot">·</span> Due {order.date}</span>
-              <ProgressBar value={order.progress} label="Production progress" />
+              <ProgressBar value={order.progress} label={order.stage || "Production progress"} />
             </div>
           ))}
         </div>
@@ -2272,6 +2444,7 @@ function OrdersPage({
   factory = false,
   onContact,
   orders,
+  productionOverrides = {},
   onConfirmOrder,
   onRetryOrder,
   onMessagePartner,
@@ -2280,6 +2453,7 @@ function OrdersPage({
   factory?: boolean;
   onContact: (title: string) => void;
   orders: DashboardOrder[];
+  productionOverrides?: Record<string, ProductionLineOverride>;
   onConfirmOrder?: (orderId: string) => Promise<void>;
   onRetryOrder?: (orderId: string) => Promise<void>;
   onMessagePartner?: (target: ChatPartnerTarget) => void;
@@ -2290,39 +2464,48 @@ function OrdersPage({
   const [confirmingOrderId, setConfirmingOrderId] = useState("");
   const [retryingOrderId, setRetryingOrderId] = useState("");
   const [actionError, setActionError] = useState("");
-  const liveRows = orders.map((order) => ({
-    id: order.id,
-    company: factory ? order.buyerName : order.factoryName,
-    product: order.product,
-    quantity: order.quantity,
-    date: order.targetDeliveryDate || "Not specified",
-    progress: order.status === "CONFIRMED" ? 25 : 0,
-    status: order.status === "PENDING_FACTORY_CONFIRMATION"
-      ? "Awaiting factory confirmation"
-      : order.status === "CONFIRMED" ? "Confirmed" : "Cancelled",
-    tone: order.status === "CONFIRMED" ? "teal" : order.status === "CANCELLED" ? "amber" : "blue",
-    order,
-  }));
-  const demoRows = orderRows.map((row) => ({
-    id: row.id,
-    company: factory ? row.buyer : ({
-      "ORD-2804": "Evergreen Apparel Ltd.",
-      "ORD-2798": "Meridian Garments",
-      "ORD-2786": "Thread & Loom Works",
-      "ORD-2764": "Evergreen Apparel Ltd.",
-    }[row.id] || "Factory"),
-    product: row.product,
-    quantity: row.quantity,
-    date: row.date,
-    progress: row.progress,
-    status: row.status,
-    tone: row.tone,
-    order: undefined,
-  }));
+  const liveRows = orders.map((order, idx) => {
+    const snap = getOrderProductionSnapshot(order, productionOverrides, idx);
+    return {
+      id: order.id,
+      company: factory ? order.buyerName : order.factoryName,
+      product: order.product,
+      stage: snap.stage,
+      quantity: order.quantity,
+      date: formatGarmentDate(order.targetDeliveryDate, "Not specified"),
+      progress: snap.progress,
+      status: snap.statusLabel,
+      tone: snap.tone,
+      order,
+    };
+  });
+  const demoRows = orderRows.map((row, idx) => {
+    const override = productionOverrides[row.id];
+    const stage = override?.stage ?? DEFAULT_FLOOR_STAGES[idx % DEFAULT_FLOOR_STAGES.length];
+    const progress = override ? override.progress : row.progress;
+    const status = deriveProductionStatus(stage, progress, row.status);
+    return {
+      id: row.id,
+      company: factory ? row.buyer : ({
+        "ORD-2804": "Evergreen Apparel Ltd.",
+        "ORD-2798": "Meridian Garments",
+        "ORD-2786": "Thread & Loom Works",
+        "ORD-2764": "Evergreen Apparel Ltd.",
+      }[row.id] || "Factory"),
+      product: row.product,
+      stage,
+      quantity: row.quantity,
+      date: row.date,
+      progress,
+      status,
+      tone: progress >= 95 ? "teal" : "blue",
+      order: undefined,
+    };
+  });
   const allRows = [...liveRows, ...demoRows];
   const rows = allRows.filter((row) => filter === "All orders" ||
     (filter === "Awaiting factory confirmation" && row.status === "Awaiting factory confirmation") ||
-    (filter === "Confirmed" && row.status === "Confirmed") ||
+    (filter === "Confirmed" && (row.status === "Confirmed" || row.order?.status === "CONFIRMED")) ||
     row.status === filter);
   const filterOptions = ["All orders", "Awaiting factory confirmation", "Confirmed", "In production", "Ready to ship", "Completed"];
   const confirmOrder = async (orderId: string) => {
@@ -2366,7 +2549,7 @@ function OrdersPage({
       {orders.length === 0 && <p className="request-storage-notice" role="status">{factory ? "Order requests from buyers will appear here after they choose one of your quotations." : "After you send an order request, track factory confirmation here."}</p>}
       <div className="workspace-panel"><div className="table-toolbar"><div className="table-tabs">{filterOptions.map((item) => <button className={filter === item ? "tab-active" : ""} key={item} onClick={() => setFilter(item)}>{item}</button>)}</div><button className="toolbar-filter"><Filter size={14} /> Filter</button></div>
         <DataTable headers={["Order", factory ? "Buyer" : "Factory", "Product", "Quantity", "Delivery date", "Progress", "Status", ""]}>
-          {rows.map((row) => <tr key={row.id}><td><strong className="table-main">{row.id}</strong>{row.order && <span className="table-sub">{row.order.requestId}</span>}</td><td>{row.company}</td><td>{row.product}</td><td>{row.quantity}</td><td>{row.date}</td><td><div className="table-progress"><div><span style={{ width: `${row.progress}%` }} /></div>{row.progress}%</div></td><td><StatusBadge tone={row.tone}>{row.status}</StatusBadge></td><td>{row.order && factory && row.order.status === "PENDING_FACTORY_CONFIRMATION" ? <ActionButton variant="primary" onClick={() => { if (row.order) void confirmOrder(row.order.id); }}>{confirmingOrderId === row.order?.id ? "Confirming..." : "Confirm order"}</ActionButton> : <ActionButton onClick={() => row.order ? setSelectedOrder(row.order) : onContact(row.id)}>Details</ActionButton>}</td></tr>)}
+          {rows.map((row) => <tr key={row.id}><td><strong className="table-main">{row.id}</strong>{row.order && <span className="table-sub">{row.order.requestId}</span>}</td><td>{row.company}</td><td><strong className="table-main">{row.product}</strong><span className="table-sub">{row.stage}</span></td><td>{row.quantity}</td><td>{row.date}</td><td><div className="table-progress"><div><span style={{ width: `${row.progress}%` }} /></div>{row.progress}%</div></td><td><StatusBadge tone={row.tone}>{row.status}</StatusBadge></td><td>{row.order && factory && row.order.status === "PENDING_FACTORY_CONFIRMATION" ? <ActionButton variant="primary" onClick={() => { if (row.order) void confirmOrder(row.order.id); }}>{confirmingOrderId === row.order?.id ? "Confirming..." : "Confirm order"}</ActionButton> : <ActionButton onClick={() => row.order ? setSelectedOrder(row.order) : onContact(row.id)}>Details</ActionButton>}</td></tr>)}
         </DataTable>
       </div>
       {selectedOrder && (
@@ -2376,15 +2559,22 @@ function OrdersPage({
             <span className="modal-icon"><Package size={21} /></span>
             <h2 id="order-details-title">Order request {selectedOrder.id}</h2>
             <p>{selectedOrder.product} · Request {selectedOrder.requestId}</p>
-            <dl className="factory-profile-modal-details">
-              <div><dt>{factory ? "Buyer" : "Factory"}</dt><dd>{factory ? selectedOrder.buyerName : selectedOrder.factoryName}</dd></div>
-              <div><dt>Quantity</dt><dd>{selectedOrder.quantity}</dd></div>
-              <div><dt>Price per unit</dt><dd>{selectedOrder.currency} {selectedOrder.pricePerUnit.toFixed(2)}</dd></div>
-              <div><dt>Estimated total</dt><dd>{selectedOrder.currency} {(Number(selectedOrder.quantity.replace(/[^\d]/g, "")) * selectedOrder.pricePerUnit).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>
-              <div><dt>Delivery date</dt><dd>{selectedOrder.targetDeliveryDate || "Not specified"}</dd></div>
-              <div><dt>Status</dt><dd>{selectedOrder.status === "PENDING_FACTORY_CONFIRMATION" ? "Awaiting factory confirmation" : selectedOrder.status}</dd></div>
-              <div><dt>Terms</dt><dd>{selectedOrder.terms || "No additional terms"}</dd></div>
-            </dl>
+            {(() => {
+              const selectedSnap = getOrderProductionSnapshot(selectedOrder, productionOverrides, 0);
+              return (
+                <dl className="factory-profile-modal-details">
+                  <div><dt>{factory ? "Buyer" : "Factory"}</dt><dd>{factory ? selectedOrder.buyerName : selectedOrder.factoryName}</dd></div>
+                  <div><dt>Quantity</dt><dd>{selectedOrder.quantity}</dd></div>
+                  <div><dt>Price per unit</dt><dd>{selectedOrder.currency} {selectedOrder.pricePerUnit.toFixed(2)}</dd></div>
+                  <div><dt>Estimated total</dt><dd>{selectedOrder.currency} {(Number(selectedOrder.quantity.replace(/[^\d]/g, "")) * selectedOrder.pricePerUnit).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>
+                  <div><dt>Delivery date</dt><dd>{formatGarmentDate(selectedOrder.targetDeliveryDate, "Not specified")}</dd></div>
+                  <div><dt>Status</dt><dd>{selectedSnap.statusLabel}</dd></div>
+                  <div><dt>Production stage</dt><dd>{selectedSnap.stage} ({selectedSnap.progress}%)</dd></div>
+                  {selectedSnap.note && <div><dt>Factory floor notes</dt><dd>{selectedSnap.note}</dd></div>}
+                  <div><dt>Terms</dt><dd>{selectedOrder.terms || "No additional terms"}</dd></div>
+                </dl>
+              );
+            })()}
             <div className="modal-actions">
               {!factory && !selectedOrder.isOnline && onRetryOrder && selectedOrder.status === "PENDING_FACTORY_CONFIRMATION" && (
                 <button className="cancel-button" disabled={retryingOrderId === selectedOrder.id} onClick={() => void retryOrder(selectedOrder.id)}>
@@ -3359,6 +3549,7 @@ function BuyerGenericPage({
   requests,
   quotes,
   orders,
+  productionOverrides,
   onRequestOrder,
   onRetryOrder,
   quoteFeedError,
@@ -3390,6 +3581,7 @@ function BuyerGenericPage({
   requests: BuyerRequestRow[];
   quotes: StoredQuote[];
   orders: DashboardOrder[];
+  productionOverrides: Record<string, ProductionLineOverride>;
   onRequestOrder: (quote: StoredQuote) => Promise<RequestSubmissionResult>;
   onRetryOrder: (orderId: string) => Promise<void>;
   quoteFeedError: string;
@@ -3414,7 +3606,7 @@ function BuyerGenericPage({
   if (page === "Post Production Request") return null;
   if (page === "My Requests") return <BuyerRequestsPage requests={requests} storageError={storageError} onNewRequest={() => onNavigate("Post Production Request")} />;
   if (page === "Received Quotations") return <BuyerQuotations onContact={onContact} onNavigate={onNavigate} onRequestOrder={onRequestOrder} onMessagePartner={onMessagePartner} orders={orders} quotes={quotes} quoteFeedError={quoteFeedError} />;
-  if (page === "My Orders") return <OrdersPage onContact={onContact} orders={orders} onRetryOrder={onRetryOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
+  if (page === "My Orders") return <OrdersPage onContact={onContact} orders={orders} productionOverrides={productionOverrides} onRetryOrder={onRetryOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
   if (page === "Saved Factories") {
     return (
       <>
@@ -3466,8 +3658,10 @@ function FactoryGenericPage({
   quotes,
   quoteFeedError,
   orders,
+  productionOverrides,
   orderFeedError,
   onConfirmOrder,
+  onUpdateProduction,
   factoryProfile,
   onSaveFactoryProfile,
   factoryTheme,
@@ -3494,8 +3688,13 @@ function FactoryGenericPage({
   quotes: StoredQuote[];
   quoteFeedError: string;
   orders: DashboardOrder[];
+  productionOverrides: Record<string, ProductionLineOverride>;
   orderFeedError: string;
   onConfirmOrder: (orderId: string) => Promise<void>;
+  onUpdateProduction: (
+    orderId: string,
+    update: { stage: string; progress: number; note?: string },
+  ) => Promise<void>;
   factoryProfile?: FactoryProfileDetails;
   onSaveFactoryProfile?: (profile: FactoryProfileDetails) => Promise<string>;
   factoryTheme?: BuyerTheme;
@@ -3521,7 +3720,7 @@ function FactoryGenericPage({
   }
   if (page === "Available Capacity") return <CapacityManagement onContact={onContact} onNavigate={onNavigate} factoryProfile={factoryProfile} orders={orders} onSaveFactoryProfile={onSaveFactoryProfile} />;
   if (page === "Buyer Requests") return <FactoryRequests onViewOpportunity={onViewOpportunity} onQuoteOpportunity={onQuoteOpportunity} requests={requests} requestFeedError={requestFeedError} />;
-  if (page === "Received Orders") return <OrdersPage factory onContact={onContact} orders={orders} onConfirmOrder={onConfirmOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
+  if (page === "Received Orders") return <OrdersPage factory onContact={onContact} orders={orders} productionOverrides={productionOverrides} onConfirmOrder={onConfirmOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
   if (page === "My Quotations") return <FactoryQuotations onContact={onContact} quotes={quotes} orders={orders} quoteFeedError={quoteFeedError} />;
   if (page === "Capabilities") {
     if (!factoryProfile || !onSaveFactoryProfile) {
@@ -3533,8 +3732,10 @@ function FactoryGenericPage({
     return (
       <ProductionManagement
         orders={orders}
+        productionOverrides={productionOverrides}
+        onUpdateProduction={onUpdateProduction}
         factoryProfile={factoryProfile}
-        onContact={onContact}
+        onMessagePartner={onMessagePartner}
       />
     );
   }
@@ -3642,69 +3843,121 @@ function CapabilitiesPage({
 type ProductionLineReportRow = {
   id: string;
   buyer: string;
+  buyerId?: string;
+  buyerEmail?: string;
   product: string;
   quantity: string;
   stage: string;
   progress: number;
   status: string;
   date: string;
+  note?: string;
 };
-
-function escapeCsvCell(value: string | number): string {
-  const str = String(value ?? "");
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 function ProductionManagement({
   orders = [],
+  productionOverrides = {},
+  onUpdateProduction,
   factoryProfile,
-  onContact,
+  onMessagePartner,
 }: {
   orders?: DashboardOrder[];
+  productionOverrides?: Record<string, ProductionLineOverride>;
+  onUpdateProduction?: (
+    orderId: string,
+    update: { stage: string; progress: number; note?: string },
+  ) => Promise<void>;
   factoryProfile?: FactoryProfileDetails;
-  onContact: (title: string) => void;
+  onMessagePartner?: (target: ChatPartnerTarget) => void;
 }) {
   const [exportMessage, setExportMessage] = useState("");
-
-  const stageLabels = [
-    "Cutting & preparation",
-    "Sewing in progress",
-    "Quality inspection",
-    "Packing & final dispatch",
-  ];
+  const [editingLine, setEditingLine] = useState<ProductionLineReportRow | null>(null);
+  const [draftStage, setDraftStage] = useState<string>("Cutting & preparation");
+  const [draftProgress, setDraftProgress] = useState<number>(35);
+  const [draftNote, setDraftNote] = useState<string>("");
+  const [savingUpdate, setSavingUpdate] = useState(false);
 
   const liveProductionRows: ProductionLineReportRow[] = orders
     .filter((o) => o.status !== "CANCELLED")
-    .map((order, idx) => ({
-      id: order.id,
-      buyer: order.buyerName || "Brand Buyer",
-      product: order.product,
-      quantity: order.quantity,
-      stage: order.status === "CONFIRMED" ? stageLabels[idx % stageLabels.length] : "Pre-production scheduling",
-      progress: order.status === "CONFIRMED" ? 35 : 10,
-      status: order.status === "CONFIRMED" ? "In production" : "Awaiting confirmation",
-      date: formatGarmentDate(order.targetDeliveryDate, "Not specified"),
-    }));
+    .map((order, idx) => {
+      const snap = getOrderProductionSnapshot(order, productionOverrides, idx);
+      return {
+        id: order.id,
+        buyer: order.buyerName || "Brand Buyer",
+        buyerId: order.buyerId,
+        buyerEmail: order.buyerEmail,
+        product: order.product,
+        quantity: order.quantity,
+        stage: snap.stage,
+        progress: snap.progress,
+        status: snap.statusLabel,
+        date: formatGarmentDate(order.targetDeliveryDate, "Not specified"),
+        note: snap.note,
+      };
+    });
 
-  const demoProductionRows: ProductionLineReportRow[] = orderRows.map((row, index) => ({
-    id: row.id,
-    buyer: row.buyer,
-    product: row.product,
-    quantity: row.quantity,
-    stage: stageLabels[index % stageLabels.length],
-    progress: row.progress,
-    status: row.status,
-    date: row.date,
-  }));
+  const demoProductionRows: ProductionLineReportRow[] = orderRows.map((row, index) => {
+    const defaultStage = DEFAULT_FLOOR_STAGES[index % DEFAULT_FLOOR_STAGES.length];
+    const override = productionOverrides[row.id];
+    const stage = override?.stage ?? defaultStage;
+    const progress = override ? override.progress : row.progress;
+
+    return {
+      id: row.id,
+      buyer: row.buyer,
+      product: row.product,
+      quantity: row.quantity,
+      stage,
+      progress,
+      status: deriveProductionStatus(stage, progress, row.status),
+      date: row.date,
+      note: override?.note,
+    };
+  });
 
   const productionLines = [...liveProductionRows, ...demoProductionRows];
   const inProductionCount = productionLines.filter((item) => item.progress < 100).length;
   const factoryTitle = factoryProfile?.companyName?.trim() || "TechGarments Factory";
 
-  function handleExportReport() {
+  function openLineEditor(line: ProductionLineReportRow) {
+    setEditingLine(line);
+    setDraftStage(line.stage);
+    setDraftProgress(line.progress);
+    setDraftNote(line.note ?? "");
+  }
+
+  async function handleSaveLineUpdate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingLine || savingUpdate) return;
+    setSavingUpdate(true);
+    try {
+      const clampedProgress = Math.max(0, Math.min(100, Math.round(draftProgress)));
+      if (onUpdateProduction) {
+        await onUpdateProduction(editingLine.id, {
+          stage: draftStage,
+          progress: clampedProgress,
+          note: draftNote,
+        });
+      }
+      setExportMessage(
+        `Updated ${editingLine.id} (${editingLine.product}) to ${draftStage} (${clampedProgress}%) — synced with buyer dashboard.`,
+      );
+      setEditingLine(null);
+    } finally {
+      setSavingUpdate(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!editingLine) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setEditingLine(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editingLine]);
+
+  function downloadCsvLines(lines: ProductionLineReportRow[], filename: string) {
     if (typeof window === "undefined") return;
     const headers = [
       "Order ID",
@@ -3716,8 +3969,9 @@ function ProductionManagement({
       "Progress (%)",
       "Status",
       "Target Delivery",
+      "Floor Notes",
     ];
-    const rows = productionLines.map((line) =>
+    const rows = lines.map((line) =>
       [
         line.id,
         factoryTitle,
@@ -3728,18 +3982,12 @@ function ProductionManagement({
         line.progress,
         line.status,
         line.date,
+        line.note || "",
       ]
         .map(escapeCsvCell)
         .join(","),
     );
-    const csvContent = [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const safeSlug = factoryTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "factory";
-    const filename = `${safeSlug}-production-report-${todayIso}.csv`;
-
+    const csvContent = "\uFEFF" + [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -3749,7 +3997,16 @@ function ProductionManagement({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  }
 
+  function handleExportReport() {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const safeSlug = factoryTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "factory";
+    const filename = `${safeSlug}-production-report-${todayIso}.csv`;
+    downloadCsvLines(productionLines, filename);
     setExportMessage(`Exported ${productionLines.length} production lines to ${filename}.`);
   }
 
@@ -3779,11 +4036,165 @@ function ProductionManagement({
                 <ProgressBar value={order.progress} label={order.stage} />
               </div>
               <div className="production-line-date"><small>Delivery</small><b>{order.date}</b></div>
-              <button type="button" className="icon-quiet" onClick={() => onContact(order.id)} aria-label={`More options for ${order.id}`}><MoreHorizontal size={19} /></button>
+              <button
+                type="button"
+                className="icon-quiet"
+                onClick={() => openLineEditor(order)}
+                aria-label={`Manage ${order.id}`}
+                title="Update floor stage & view details"
+              >
+                <MoreHorizontal size={19} />
+              </button>
             </article>
           ))}
         </div>
       </section>
+
+      {editingLine && (
+        <div
+          className="workspace-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEditingLine(null);
+          }}
+        >
+          <section
+            className="workspace-modal factory-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="production-line-modal-title"
+          >
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close production line modal"
+              onClick={() => setEditingLine(null)}
+            >
+              <X size={16} />
+            </button>
+
+            <div className="factory-edit-modal-header">
+              <div className="modal-icon">
+                <Activity size={19} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 id="production-line-modal-title">{editingLine.product}</h2>
+                  <StatusBadge
+                    tone={
+                      editingLine.progress >= 100
+                        ? "teal"
+                        : editingLine.status === "Awaiting confirmation"
+                          ? "amber"
+                          : "blue"
+                    }
+                  >
+                    {editingLine.status}
+                  </StatusBadge>
+                </div>
+                <p>
+                  {editingLine.id} · Buyer: {editingLine.buyer} · {editingLine.quantity} · Delivery:{" "}
+                  {editingLine.date}
+                </p>
+              </div>
+            </div>
+
+            <form className="factory-profile-editor factory-edit-modal-form" onSubmit={handleSaveLineUpdate}>
+              <div className="request-form-grid">
+                <label className="workspace-field">
+                  <span>Current Production Stage</span>
+                  <select
+                    value={draftStage}
+                    onChange={(event) => {
+                      const nextStage = event.target.value;
+                      setDraftStage(nextStage);
+                      if (nextStage === "Completed" || nextStage === "Ready to ship") {
+                        setDraftProgress(100);
+                      }
+                    }}
+                  >
+                    {PRODUCTION_STAGES.map((stage) => (
+                      <option key={stage} value={stage}>
+                        {stage}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="workspace-field">
+                  <span>Completion Progress ({draftProgress}%)</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={draftProgress}
+                    onChange={(event) => setDraftProgress(Number(event.target.value))}
+                  />
+                </label>
+
+                <label className="workspace-field field-full">
+                  <span>Floor / Quality Control Notes</span>
+                  <textarea
+                    rows={2}
+                    value={draftNote}
+                    onChange={(event) => setDraftNote(event.target.value)}
+                    placeholder="Add line output, inline QC observations, or packing status..."
+                  />
+                </label>
+              </div>
+
+              <div className="request-form-footer" style={{ flexWrap: "wrap", gap: 10 }}>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    onClick={() =>
+                      downloadCsvLines(
+                        [editingLine],
+                        `${editingLine.id.toLowerCase()}-production-line.csv`,
+                      )
+                    }
+                  >
+                    <Download size={14} /> Export line CSV
+                  </button>
+                  {onMessagePartner && (editingLine.buyerEmail || editingLine.buyerId) && (
+                    <button
+                      type="button"
+                      className="cancel-button"
+                      onClick={() => {
+                        const targetLine = editingLine;
+                        setEditingLine(null);
+                        onMessagePartner({
+                          name: targetLine.buyer,
+                          partnerId: targetLine.buyerId,
+                          partnerEmail: targetLine.buyerEmail,
+                          subject: `Production update · ${targetLine.id} (${targetLine.product})`,
+                        });
+                      }}
+                    >
+                      <MessageSquare size={14} /> Message buyer
+                    </button>
+                  )}
+                </div>
+
+                <div className="factory-profile-form-actions">
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    onClick={() => setEditingLine(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="workspace-primary-button" disabled={savingUpdate}>
+                    {savingUpdate ? "Saving..." : <>Save progress <Check size={15} /></>}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </>
   );
 }
@@ -4400,6 +4811,7 @@ function MessagesPage({
 
   useEffect(() => {
     if (!pendingTarget) return;
+    let active = true;
     const targetEmail = pendingTarget.partnerEmail?.trim().toLowerCase() || "";
     const targetId = pendingTarget.partnerId?.trim() || "";
     const targetName = pendingTarget.name.trim().toLowerCase();
@@ -4410,10 +4822,16 @@ function MessagesPage({
         conv.name.toLowerCase() === targetName,
     );
     if (matched) {
-      setSelectedId(matched.id);
-      onMarkRead?.(matched);
-      onClearPendingTarget?.();
+      queueMicrotask(() => {
+        if (!active) return;
+        setSelectedId(matched.id);
+        onMarkRead?.(matched);
+        onClearPendingTarget?.();
+      });
     }
+    return () => {
+      active = false;
+    };
   }, [allConversations, onClearPendingTarget, onMarkRead, pendingTarget]);
 
   const activeConversation =
@@ -5223,6 +5641,9 @@ export function DashboardWorkspace({
   const [quoteState, setQuoteState] = useState<{ ownerKey: string; quotes: StoredQuote[] }>({ ownerKey: "", quotes: [] });
   const [quoteFeedError, setQuoteFeedError] = useState("");
   const [orderState, setOrderState] = useState<{ ownerKey: string; orders: DashboardOrder[] }>({ ownerKey: "", orders: [] });
+  const [productionOverrides, setProductionOverrides] = useState<Record<string, ProductionLineOverride>>(
+    () => loadProductionLineOverrides(),
+  );
   const [orderFeedError, setOrderFeedError] = useState("");
   const [logoutConfirmed, setLogoutConfirmed] = useState(false);
   const [productionRequests, setProductionRequests] = useState<BuyerRequestRow[]>([]);
@@ -5875,8 +6296,21 @@ export function DashboardWorkspace({
 
     reloadLocalOrders();
     void ensureFirebaseAccountSession(userEmail);
-    const onLocalOrderUpdate = () => reloadLocalOrders();
+    const onLocalOrderUpdate = () => {
+      setProductionOverrides(loadProductionLineOverrides());
+      reloadLocalOrders();
+    };
+    const onStorageSync = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === PRODUCTION_OVERRIDES_STORAGE_KEY ||
+        event.key === ORDERS_SYNC_STORAGE_KEY
+      ) {
+        onLocalOrderUpdate();
+      }
+    };
     window.addEventListener("garmentconnect:orders-updated", onLocalOrderUpdate);
+    window.addEventListener("storage", onStorageSync);
     const channel = typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("garmentconnect-orders")
       : null;
@@ -5911,6 +6345,7 @@ export function DashboardWorkspace({
     return () => {
       active = false;
       window.removeEventListener("garmentconnect:orders-updated", onLocalOrderUpdate);
+      window.removeEventListener("storage", onStorageSync);
       channel?.close();
       unsubscribeAuth();
       stopRemoteOrders();
@@ -5921,7 +6356,9 @@ export function DashboardWorkspace({
     if (role !== "factory") return;
     let active = true;
     const localBuyers = getLocalBuyerPartners();
-    setBuyerPartners(localBuyers);
+    queueMicrotask(() => {
+      if (active) setBuyerPartners(localBuyers);
+    });
 
     const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
       if (!active || !firebaseUser) return;
@@ -6456,6 +6893,64 @@ export function DashboardWorkspace({
     }));
   }
 
+  async function updateFactoryOrderProduction(
+    orderId: string,
+    update: { stage: string; progress: number; note?: string },
+  ): Promise<void> {
+    const clampedProgress = Math.max(0, Math.min(100, Math.round(update.progress)));
+    const trimmedNote = update.note?.trim() || undefined;
+    const nextOverrides: Record<string, ProductionLineOverride> = {
+      ...productionOverrides,
+      [orderId]: {
+        stage: update.stage,
+        progress: clampedProgress,
+        note: trimmedNote,
+      },
+    };
+    setProductionOverrides(nextOverrides);
+    saveProductionLineOverrides(nextOverrides);
+
+    const existingOrder = storedOrders.find((item) => item.id === orderId);
+    if (existingOrder) {
+      const updatedOrder: DashboardOrder = {
+        ...existingOrder,
+        productionStage: update.stage,
+        productionProgress: clampedProgress,
+        productionNotes: trimmedNote,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const firebaseUser = await ensureFirebaseAccountSession(userEmail);
+      const firebaseFactory = firebaseUser?.email?.toLowerCase() === userEmail?.trim().toLowerCase()
+        ? firebaseUser
+        : null;
+
+      if (existingOrder.isOnline && firebaseFactory && firebaseFactory.uid === existingOrder.factoryId) {
+        try {
+          await updateDoc(doc(db, "orders", existingOrder.id), {
+            productionStage: updatedOrder.productionStage,
+            productionProgress: updatedOrder.productionProgress,
+            productionNotes: updatedOrder.productionNotes ?? "",
+            updatedAt: updatedOrder.updatedAt,
+          });
+        } catch (error) {
+          console.warn("[Orders] Could not update Firestore production progress, persisting locally:", error);
+        }
+      }
+
+      if (typeof indexedDB !== "undefined") {
+        await saveDashboardOrder(updatedOrder);
+      }
+
+      setOrderState((current) => ({
+        ownerKey: quoteOwnerKey,
+        orders: mergeDashboardOrders(current.ownerKey === quoteOwnerKey ? current.orders : [], [updatedOrder]),
+      }));
+    }
+
+    notifyOrdersUpdated();
+  }
+
   function navigate(label: string) {
     if (label === "Overview") setActivePage(label);
     else if (nav.some((item) => item.label === label)) setActivePage(label);
@@ -6712,7 +7207,7 @@ export function DashboardWorkspace({
   function pageContent() {
     if (activePage === "Overview") {
       return role === "buyer"
-        ? <BuyerOverview onNavigate={navigate} saved={saved} onToggleSave={toggleSave} onViewFactory={openFactoryProfile} onMessageFactory={openMessageForFactory} firstName={firstName} requests={enrichedRequests} quotes={storedQuotes} orders={storedOrders} factories={factories} factoriesLoading={factoriesLoading} factoryDirectoryError={factoryDirectoryError} />
+        ? <BuyerOverview onNavigate={navigate} saved={saved} onToggleSave={toggleSave} onViewFactory={openFactoryProfile} onMessageFactory={openMessageForFactory} firstName={firstName} requests={enrichedRequests} quotes={storedQuotes} orders={storedOrders} productionOverrides={productionOverrides} factories={factories} factoriesLoading={factoriesLoading} factoryDirectoryError={factoryDirectoryError} />
         : <FactoryOverview onNavigate={navigate} onViewOpportunity={openOpportunityDetails} onQuoteOpportunity={openOpportunityQuote} onConfirmOrder={confirmFactoryOrder} firstName={firstName} factoryProfile={factoryProfile} requests={factoryRequests} quotes={storedQuotes} orders={storedOrders} requestFeedError={factoryRequestFeedError} />;
     }
     if (role === "buyer") {
@@ -6732,6 +7227,7 @@ export function DashboardWorkspace({
           quotes={storedQuotes}
           quoteFeedError={quoteFeedError}
           orders={storedOrders}
+          productionOverrides={productionOverrides}
           orderFeedError={orderFeedError}
           onRequestOrder={placeOrderFromQuote}
           onRetryOrder={retrySendingOrder}
@@ -6764,8 +7260,10 @@ export function DashboardWorkspace({
         quotes={storedQuotes}
         quoteFeedError={quoteFeedError}
         orders={storedOrders}
+        productionOverrides={productionOverrides}
         orderFeedError={orderFeedError}
         onConfirmOrder={confirmFactoryOrder}
+        onUpdateProduction={updateFactoryOrderProduction}
         factoryProfile={factoryProfile}
         onSaveFactoryProfile={onSaveFactoryProfile}
         factoryTheme={factoryTheme}
