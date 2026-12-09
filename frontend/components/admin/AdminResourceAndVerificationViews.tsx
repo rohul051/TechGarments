@@ -28,6 +28,7 @@ import {
   type CertificateReviewStatus,
   type VerificationCertificateRecord,
 } from "@/lib/verificationCertificates";
+import { notifyFactoryCertificateReview } from "@/lib/workspaceNotifications";
 import type { AdminPlatformSettings } from "@/types/user";
 import type { AdminFactoryRecord, AdminOrderRecord } from "./AdminDataContext";
 
@@ -215,6 +216,8 @@ export function AdminVerificationsView({
   const [previewCert, setPreviewCert] = useState<VerificationCertificateRecord | null>(null);
   const [certReviewNotes, setCertReviewNotes] = useState("");
   const [certDecisionSaving, setCertDecisionSaving] = useState(false);
+  const [certNotificationError, setCertNotificationError] = useState("");
+  const [certNotificationStatus, setCertNotificationStatus] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -239,6 +242,8 @@ export function AdminVerificationsView({
   ) {
     if (certDecisionSaving) return;
     setCertDecisionSaving(true);
+    setCertNotificationError("");
+    setCertNotificationStatus("");
     try {
       const resolvedNotes =
         customNotes?.trim() ||
@@ -247,7 +252,31 @@ export function AdminVerificationsView({
           ? "Verified by Compliance Officer."
           : "Rejected during compliance audit. Please upload an updated valid certificate.");
 
-      await updateVerificationCertificateStatus(cert.id, nextStatus, resolvedNotes);
+      const updatedCert = await updateVerificationCertificateStatus(cert.id, nextStatus, resolvedNotes);
+      if (!updatedCert) throw new Error("The certificate could not be found for review.");
+
+      if (
+        (nextStatus === "Verified" || nextStatus === "Rejected") &&
+        cert.reviewStatus !== nextStatus
+      ) {
+        try {
+          const delivery = await notifyFactoryCertificateReview(
+            updatedCert.factoryEmail,
+            updatedCert.id,
+            nextStatus,
+          );
+          if (delivery === "same-browser") {
+            setCertNotificationStatus(
+              "The factory notification is available in this browser. Sign in to Firebase and deploy its rules for cross-device delivery.",
+            );
+          }
+        } catch (error) {
+          console.error("[Notifications] Could not notify the factory about the verification decision:", error);
+          setCertNotificationError(
+            "The decision was saved, but its factory notification could not be sent. Check the admin Firebase session and Firestore notification rules.",
+          );
+        }
+      }
 
       const matchedFactory = factories.find(
         (f) =>
@@ -451,6 +480,17 @@ export function AdminVerificationsView({
             ))}
           </div>
         </div>
+
+        {certNotificationError && (
+          <p className="px-6 py-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-100" role="alert">
+            {certNotificationError}
+          </p>
+        )}
+        {certNotificationStatus && (
+          <p className="px-6 py-3 text-xs text-amber-800 bg-amber-50 border-b border-amber-100" role="status">
+            {certNotificationStatus}
+          </p>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">

@@ -12,6 +12,11 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function userHasRole(userId, role) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.role == role;
+    }
+
     // User profiles collection
     match /users/{userId} {
       allow read: if isAuthenticated();
@@ -105,7 +110,28 @@ service cloud.firestore {
     }
 
     match /messages/{messageId} {
-      allow read, create: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.factoryId == request.auth.uid
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.senderId == request.auth.uid &&
+        (
+          (
+            request.resource.data.senderRole == "buyer" &&
+            request.resource.data.buyerId == request.auth.uid &&
+            request.resource.data.factoryId is string &&
+            userHasRole(request.auth.uid, "BUYER") &&
+            userHasRole(request.resource.data.factoryId, "FACTORY")
+          ) ||
+          (
+            request.resource.data.senderRole == "factory" &&
+            request.resource.data.factoryId == request.auth.uid &&
+            request.resource.data.buyerId is string &&
+            userHasRole(request.auth.uid, "FACTORY") &&
+            userHasRole(request.resource.data.buyerId, "BUYER")
+          )
+        );
       allow update, delete: if false;
     }
 
@@ -114,9 +140,91 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
-    // Notifications
+    // Notifications are visible only to their recipient and tied to a real workspace event.
     match /notifications/{notificationId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasOnly([
+          "id", "actorId", "recipientId", "type", "relatedId",
+          "title", "body", "read", "createdAt"
+        ]) &&
+        request.resource.data.id == notificationId &&
+        request.resource.data.actorId == request.auth.uid &&
+        request.resource.data.recipientId is string &&
+        request.resource.data.relatedId is string &&
+        request.resource.data.title is string &&
+        request.resource.data.body is string &&
+        request.resource.data.read == false &&
+        request.resource.data.createdAt is string &&
+        (
+          (
+            request.resource.data.type == "PRODUCTION_REQUEST" &&
+            userHasRole(request.auth.uid, "BUYER") &&
+            userHasRole(request.resource.data.recipientId, "FACTORY") &&
+            exists(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)) &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.buyerId == request.auth.uid &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.factoryId == null &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.status == "PENDING_QUOTE"
+          ) ||
+          (
+            request.resource.data.type == "ORDER_REQUEST" &&
+            userHasRole(request.auth.uid, "BUYER") &&
+            userHasRole(request.resource.data.recipientId, "FACTORY") &&
+            exists(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)) &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.buyerId == request.auth.uid &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.factoryId == request.resource.data.recipientId &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.status == "PENDING_FACTORY_CONFIRMATION"
+          ) ||
+          (
+            request.resource.data.type == "ORDER_CONFIRMED" &&
+            userHasRole(request.auth.uid, "FACTORY") &&
+            userHasRole(request.resource.data.recipientId, "BUYER") &&
+            exists(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)) &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.factoryId == request.auth.uid &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.buyerId == request.resource.data.recipientId &&
+            get(/databases/$(database)/documents/orders/$(request.resource.data.relatedId)).data.status == "CONFIRMED"
+          ) ||
+          (
+            request.resource.data.type == "QUOTATION" &&
+            userHasRole(request.auth.uid, "FACTORY") &&
+            userHasRole(request.resource.data.recipientId, "BUYER") &&
+            exists(/databases/$(database)/documents/quotes/$(request.resource.data.relatedId)) &&
+            get(/databases/$(database)/documents/quotes/$(request.resource.data.relatedId)).data.factoryId == request.auth.uid &&
+            get(/databases/$(database)/documents/quotes/$(request.resource.data.relatedId)).data.buyerId == request.resource.data.recipientId
+          ) ||
+          (
+            request.resource.data.type in ["CERTIFICATE_APPROVED", "CERTIFICATE_REJECTED"] &&
+            userHasRole(request.auth.uid, "ADMIN") &&
+            userHasRole(request.resource.data.recipientId, "FACTORY")
+          ) ||
+          (
+            request.resource.data.type == "MESSAGE" &&
+            exists(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)) &&
+            get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.senderId == request.auth.uid &&
+            (
+              (
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.senderRole == "buyer" &&
+                userHasRole(request.auth.uid, "BUYER") &&
+                userHasRole(request.resource.data.recipientId, "FACTORY") &&
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.buyerId == request.auth.uid &&
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.factoryId == request.resource.data.recipientId
+              ) ||
+              (
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.senderRole == "factory" &&
+                userHasRole(request.auth.uid, "FACTORY") &&
+                userHasRole(request.resource.data.recipientId, "BUYER") &&
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.factoryId == request.auth.uid &&
+                get(/databases/$(database)/documents/messages/$(request.resource.data.relatedId)).data.buyerId == request.resource.data.recipientId
+              )
+            )
+          )
+        );
+      allow update: if isAuthenticated() &&
+        resource.data.recipientId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read", "readAt"]) &&
+        request.resource.data.read == true &&
+        request.resource.data.readAt is string;
+      allow delete: if false;
     }
   }
 }

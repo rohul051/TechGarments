@@ -4,6 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where } from "firebase/firestore";
 import {
+  markWorkspaceNotificationsRead,
+  notifyFactoriesOfProductionRequest,
+  notifyWorkspaceUser,
+  subscribeToLocalWorkspaceNotifications,
+  subscribeToWorkspaceNotifications,
+  type WorkspaceNotification,
+} from "@/lib/workspaceNotifications";
+import {
   Activity,
   ArrowRight,
   ArrowUpRight,
@@ -465,7 +473,6 @@ const factoryNav: NavItem[] = [
   { label: "My Quotations", icon: FileText },
   { label: "Production", icon: Activity },
   { label: "Messages", icon: MessageSquare },
-  { label: "Reviews & Ratings", icon: Star },
   { label: "Verification Documents", icon: ShieldCheck },
   { label: "Settings", icon: Settings },
 ];
@@ -505,7 +512,6 @@ const WORKSPACE_SEARCH_PAGE_KEYWORDS: Record<string, string> = {
   "Received Orders": "confirm orders production delivery",
   "My Quotations": "sent quotes offers pricing",
   "Production": "floor progress lines milestones",
-  "Reviews & Ratings": "feedback score buyer reviews",
   "Verification Documents": "compliance audit certificates",
   "Settings": "theme dark light account password reset delete",
 };
@@ -3688,7 +3694,6 @@ function UtilityPage({
     );
   }
   if (page === "Company Profile") return <CompanyProfile onContact={onContact} />;
-  if (page === "Reviews & Ratings") return <ReviewsPage />;
   if (page === "Verification Documents") return <DocumentsPage factoryProfile={factoryProfile} />;
   if (page === "Settings") return <SettingsPage onContact={onContact} />;
   return <EmptyState title={page} description="This workspace is ready for your next step. Add details or explore the other dashboard tools." action="Back to overview" onAction={() => onNavigate("Overview")} />;
@@ -4422,10 +4427,6 @@ function MessagesPage({
   );
 }
 
-function ReviewsPage() {
-  return <><SectionHeading eyebrow="TRUST BUILT TOGETHER" title="Reviews & ratings" description="See what your brand partners have to say about working with your factory." /><div className="workspace-two-col"><section className="workspace-panel review-summary"><span className="review-score">4.9 <Star size={22} fill="currentColor" /></span><span className="review-outof">out of 5</span><span className="review-total">Based on 38 verified reviews</span>{[5, 4, 3, 2, 1].map((star) => <div className="review-rating-row" key={star}><span>{star} <Star size={11} fill="currentColor" /></span><div><i style={{ width: `${star === 5 ? 78 : star === 4 ? 17 : 3}%` }} /></div><small>{star === 5 ? 30 : star === 4 ? 6 : star === 3 ? 2 : 0}</small></div>)}</section><section className="workspace-panel"><SectionHeading title="Recent feedback" /><div className="review-item"><div><b>Northstar Studio</b><span>★★★★★</span></div><p>Excellent communication and beautiful quality. The team was proactive throughout the entire production run.</p><small>Organic cotton tees · Oct 28, 2026</small></div><div className="review-item"><div><b>Fieldwork Goods</b><span>★★★★★</span></div><p>Reliable partner and clear updates at every stage. We&apos;re already planning our next collection.</p><small>Relaxed-fit overshirt · Sep 14, 2026</small></div></section></div></>;
-}
-
 type DisplayCertificateItem = {
   id: string;
   certificateType: CertificateType;
@@ -5054,7 +5055,10 @@ export function DashboardWorkspace({
   const [factoriesLoading, setFactoriesLoading] = useState(role === "buyer");
   const [factoryDirectoryError, setFactoryDirectoryError] = useState("");
   const [notificationOpen, setNotificationOpen] = useState(false);
-  const [notificationsRead, setNotificationsRead] = useState(false);
+  const [remoteNotifications, setRemoteNotifications] = useState<WorkspaceNotification[]>([]);
+  const [localNotifications, setLocalNotifications] = useState<WorkspaceNotification[]>([]);
+  const [notificationError, setNotificationError] = useState("");
+  const [notificationsLoading, setNotificationsLoading] = useState(true);
   const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const notificationPopoverRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -5098,8 +5102,99 @@ export function DashboardWorkspace({
   const activeTheme = role === "factory" ? factoryTheme ?? "default" : buyerTheme ?? "default";
   const firstName = getGreetingDisplayName(displayName, role === "buyer" ? "Alex" : "Samira");
   const subtitle = role === "buyer" ? "BUYER WORKSPACE" : "FACTORY WORKSPACE";
-  const unreadNotificationCount = notificationsRead ? 0 : 2;
+  const notifications = useMemo(() => {
+    const byEvent = new Map<string, WorkspaceNotification>();
+    for (const notification of [
+      ...(role === "factory" ? localNotifications : []),
+      ...remoteNotifications,
+    ]) {
+      const eventKey = `${notification.type}:${notification.relatedId}`;
+      const previous = byEvent.get(eventKey);
+      byEvent.set(eventKey, previous
+        ? { ...notification, read: previous.read || notification.read }
+        : notification);
+    }
+    return [...byEvent.values()]
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, 25);
+  }, [localNotifications, remoteNotifications, role]);
+  const unreadNotificationCount = notifications.filter((notification) => !notification.read).length;
   const quoteOwnerKey = `${role}:${userId ?? ""}:${userEmail?.trim().toLowerCase() ?? ""}`;
+
+  useEffect(() => {
+    let active = true;
+    let stopNotifications = () => { };
+    const stopAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      stopNotifications();
+      stopNotifications = () => { };
+      setRemoteNotifications([]);
+      setNotificationError("");
+      setNotificationsLoading(Boolean(firebaseUser));
+      if (!active || !firebaseUser) {
+        setNotificationsLoading(false);
+        return;
+      }
+      if (userEmail && firebaseUser.email?.toLowerCase() !== userEmail.trim().toLowerCase()) {
+        setNotificationsLoading(false);
+        return;
+      }
+
+      stopNotifications = subscribeToWorkspaceNotifications(
+        firebaseUser.uid,
+        (nextNotifications) => {
+          if (!active) return;
+          setRemoteNotifications(nextNotifications);
+          setNotificationError("");
+          setNotificationsLoading(false);
+        },
+        (error) => {
+          console.error("[Notifications] Could not load live notifications:", error);
+          if (active) {
+            setNotificationError("Notifications could not be loaded. Please try again.");
+            setNotificationsLoading(false);
+          }
+        },
+      );
+    });
+
+    return () => {
+      active = false;
+      stopAuth();
+      stopNotifications();
+    };
+  }, [role, userEmail]);
+
+  useEffect(() => {
+    if (role !== "factory" || !userEmail) return;
+    return subscribeToLocalWorkspaceNotifications(userEmail, setLocalNotifications);
+  }, [role, userEmail]);
+
+  async function markAllNotificationsRead(): Promise<void> {
+    try {
+      await markWorkspaceNotificationsRead(notifications);
+    } catch (error) {
+      console.error("[Notifications] Could not mark notifications as read:", error);
+      setNotificationError("Notifications could not be marked as read. Please try again.");
+    }
+  }
+
+  async function markNotificationRead(notification: WorkspaceNotification): Promise<void> {
+    try {
+      await markWorkspaceNotificationsRead([notification]);
+    } catch (error) {
+      console.error("[Notifications] Could not mark notification as read:", error);
+      setNotificationError("The notification could not be marked as read. Please try again.");
+    }
+  }
+
+  async function sendFactoryProductionNotifications(requestId: string): Promise<void> {
+    try {
+      await notifyFactoriesOfProductionRequest(requestId);
+    } catch (error) {
+      console.error("[Notifications] Could not notify factories about the production request:", error);
+      setNotificationError("The request was shared, but factory notifications could not be sent.");
+    }
+  }
 
   useEffect(() => {
     if (!notificationOpen) return;
@@ -5503,6 +5598,14 @@ export function DashboardWorkspace({
               console.warn("[Buyer request] Could not sync local request online:", syncError);
               return requestRow;
             }
+            if (active) {
+              try {
+                await notifyFactoriesOfProductionRequest(requestRow.id);
+              } catch (error) {
+                console.error("[Notifications] Could not notify factories about the production request:", error);
+                if (active) setNotificationError("The request was shared, but factory notifications could not be sent.");
+              }
+            }
           }
           const onlineRow: BuyerRequestRow = {
             ...requestRow,
@@ -5801,7 +5904,6 @@ export function DashboardWorkspace({
     if (!userId && !userEmail) return;
     let active = true;
     let stopRemoteById = () => { };
-    let stopRemoteByEmail = () => { };
     const cleanEmail = userEmail?.trim().toLowerCase() || "";
 
     const reloadLocalMessages = () => {
@@ -5839,14 +5941,11 @@ export function DashboardWorkspace({
 
     const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
       stopRemoteById();
-      stopRemoteByEmail();
       stopRemoteById = () => { };
-      stopRemoteByEmail = () => { };
       if (!active || !firebaseUser) return;
       if (cleanEmail && firebaseUser.email?.toLowerCase() !== cleanEmail) return;
 
       const idField = role === "buyer" ? "buyerId" : "factoryId";
-      const emailField = role === "buyer" ? "buyerEmail" : "factoryEmail";
 
       const handleSnapshot = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
         if (!active) return;
@@ -5868,16 +5967,6 @@ export function DashboardWorkspace({
           if (active) setMessageFeedError("Online messages could not be loaded. Showing messages saved in this browser.");
         },
       );
-
-      if (cleanEmail) {
-        stopRemoteByEmail = onSnapshot(
-          query(collection(db, "messages"), where(emailField, "==", cleanEmail)),
-          handleSnapshot,
-          (error) => {
-            console.warn("[Messages] Could not load online messages by email:", error);
-          },
-        );
-      }
 
       // Retry syncing any unsynced local messages sent by this user
       if (typeof indexedDB !== "undefined") {
@@ -5919,12 +6008,24 @@ export function DashboardWorkspace({
                 const syncedMsg: StoredChatMessage = { ...remotePayload, isOnline: true };
                 await saveStoredMessage(syncedMsg);
                 notifyMessagesUpdated();
+                try {
+                  await notifyWorkspaceUser(
+                    role === "buyer" ? remotePayload.factoryId : remotePayload.buyerId,
+                    "MESSAGE",
+                    msg.id,
+                  );
+                } catch (notificationSyncError) {
+                  console.error("[Notifications] Could not notify the message recipient:", notificationSyncError);
+                  if (active) setNotificationError("A synced message notification could not be delivered.");
+                }
               } catch (syncError) {
                 console.warn("[Messages] Could not sync pending local message:", syncError);
               }
             }
           })
-          .catch(() => {});
+          .catch((error: unknown) => {
+            console.error("[Messages] Could not retry syncing saved messages:", error);
+          });
       }
     });
 
@@ -5934,7 +6035,6 @@ export function DashboardWorkspace({
       channel?.close();
       unsubscribeAuth();
       stopRemoteById();
-      stopRemoteByEmail();
     };
   }, [role, userId, userEmail, quoteOwnerKey]);
 
@@ -6065,6 +6165,14 @@ export function DashboardWorkspace({
           console.warn("[Quotations] Could not sync quotation to Firestore, falling back to local workspace storage:", error);
         }
       }
+      if (sharedOnline) {
+        try {
+          await notifyWorkspaceUser(quote.buyerId, "QUOTATION", quote.id);
+        } catch (error) {
+          console.error("[Notifications] Could not notify the buyer about the quotation:", error);
+          setNotificationError("The quotation was sent, but the buyer notification could not be delivered.");
+        }
+      }
 
       const savedQuote = { ...quote, isOnline: sharedOnline };
       let locallySaved = false;
@@ -6166,6 +6274,14 @@ export function DashboardWorkspace({
         console.warn("[Orders] Could not create Firestore order request, storing in workspace:", error);
       }
     }
+    if (syncedOnline) {
+      try {
+        await notifyWorkspaceUser(order.factoryId, "ORDER_REQUEST", order.id);
+      } catch (error) {
+        console.error("[Notifications] Could not notify the factory about the order request:", error);
+        setNotificationError("The order request was sent, but the factory notification could not be delivered.");
+      }
+    }
 
     const savedOrder = { ...order, isOnline: syncedOnline };
     await saveDashboardOrder(savedOrder);
@@ -6237,6 +6353,7 @@ export function DashboardWorkspace({
     };
 
     const orderRef = doc(db, "orders", order.id);
+    let createdOnline = false;
     try {
       const existingOrderSnapshot = await getDoc(orderRef);
       if (existingOrderSnapshot.exists()) {
@@ -6254,11 +6371,21 @@ export function DashboardWorkspace({
         const remoteOrder = { ...updatedOrder };
         delete remoteOrder.isOnline;
         await setDoc(orderRef, remoteOrder);
+        createdOnline = true;
       }
     } catch (error) {
       console.error("[Orders] Failed to resend the saved order request:", error);
       const details = error instanceof Error ? error.message : "Online order storage failed.";
       throw new Error(`The order request could not be sent to the factory. ${details}`);
+    }
+
+    if (createdOnline) {
+      try {
+        await notifyWorkspaceUser(updatedOrder.factoryId, "ORDER_REQUEST", updatedOrder.id);
+      } catch (error) {
+        console.error("[Notifications] Could not notify the factory about the order request:", error);
+        setNotificationError("The order request was sent, but the factory notification could not be delivered.");
+      }
     }
 
     await saveDashboardOrder(updatedOrder);
@@ -6288,14 +6415,24 @@ export function DashboardWorkspace({
       updatedAt: new Date().toISOString(),
     };
 
+    let updatedOnline = false;
     if (order.isOnline && firebaseFactory && firebaseFactory.uid === order.factoryId) {
       try {
         await updateDoc(doc(db, "orders", order.id), {
           status: "CONFIRMED",
           updatedAt: updatedOrder.updatedAt,
         });
+        updatedOnline = true;
       } catch (error) {
         console.warn("[Orders] Could not update Firestore order status, persisting locally:", error);
+      }
+    }
+    if (updatedOnline) {
+      try {
+        await notifyWorkspaceUser(order.buyerId, "ORDER_CONFIRMED", order.id);
+      } catch (error) {
+        console.error("[Notifications] Could not notify the buyer about the confirmed order:", error);
+        setNotificationError("The order was confirmed, but the buyer notification could not be delivered.");
       }
     }
 
@@ -6509,6 +6646,16 @@ export function DashboardWorkspace({
           messages: mergeStoredMessages(current.ownerKey === quoteOwnerKey ? current.messages : [], [onlineMessage]),
         }));
         notifyMessagesUpdated();
+        try {
+          await notifyWorkspaceUser(
+            role === "buyer" ? factoryId : buyerId,
+            "MESSAGE",
+            chatMessage.id,
+          );
+        } catch (error) {
+          console.error("[Notifications] Could not notify the message recipient:", error);
+          setNotificationError("The message was sent, but its notification could not be delivered.");
+        }
       } catch (error) {
         console.warn("[Messages] Could not sync message to Firestore, kept locally:", error);
       }
@@ -6541,6 +6688,7 @@ export function DashboardWorkspace({
 
     try {
       await shareProductionRequest(savedRequest, firebaseUser.uid);
+      await sendFactoryProductionNotifications(savedRequest.id);
       const onlineRequest: BuyerRequestRow = {
         ...savedRequest,
         ownerId: firebaseUser.uid,
@@ -6843,7 +6991,7 @@ export function DashboardWorkspace({
                     <button
                       type="button"
                       className="notification-mark-read"
-                      onClick={() => setNotificationsRead(true)}
+                      onClick={() => void markAllNotificationsRead()}
                     >
                       Mark read
                     </button>
@@ -6853,34 +7001,52 @@ export function DashboardWorkspace({
                   </button>
                 </div>
               </div>
-              <p>
-                <span className={`notification-dot ${notificationsRead ? "muted-dot" : ""}`} />
-                <span>
-                  <b>{role === "buyer" ? "New quotation received" : "New matching request"}</b>
-                  <small>
-                    {role === "buyer"
-                      ? `${storedQuotes[0]?.factoryName || "Evergreen Apparel Ltd."} sent a quote · 12 min ago`
-                      : `${factoryRequests[0]?.buyer && factoryRequests[0].buyer !== "Buyer" ? factoryRequests[0].buyer : "My Brand"} posted a ${factoryRequests[0]?.product?.toLowerCase() || "crewneck tee"} request · 12 min ago`}
-                  </small>
-                </span>
-              </p>
-              <p>
-                <span className={`notification-dot ${notificationsRead ? "muted-dot" : ""}`} />
-                <span>
-                  <b>Order update</b>
-                  <small>Production milestone completed · 2 hours ago</small>
-                </span>
-              </p>
+              {notificationError && <p className="notification-error">{notificationError}</p>}
+              {notificationsLoading && <p className="notification-empty">Loading notifications...</p>}
+              {notifications.length === 0 && !notificationsLoading && !notificationError && (
+                <p className="notification-empty">You are all caught up. New updates will appear here.</p>
+              )}
+              {notifications.map((notification) => (
+                <button
+                  key={notification.id}
+                  type="button"
+                  className={`notification-entry ${notification.read ? "notification-entry-read" : ""}`}
+                  onClick={() => {
+                    if (!notification.read) void markNotificationRead(notification);
+                    setNotificationOpen(false);
+                    let targetPage = "Received Orders";
+                    if (notification.type === "CAPACITY_REQUEST") {
+                      targetPage = "Received Capacity Requests";
+                    } else if (notification.type.startsWith("CAPACITY_")) {
+                      targetPage = "Factory-to-Factory";
+                    } else if (notification.type === "PRODUCTION_REQUEST") {
+                      targetPage = "Buyer Requests";
+                    } else if (notification.type === "QUOTATION") {
+                      targetPage = "My Quotations";
+                    } else if (notification.type === "MESSAGE") {
+                      targetPage = "Messages";
+                    } else if (
+                      notification.type === "CERTIFICATE_APPROVED" ||
+                      notification.type === "CERTIFICATE_REJECTED"
+                    ) {
+                      targetPage = "Verification Documents";
+                    }
+                    navigate(targetPage);
+                  }}
+                >
+                  <span className={`notification-dot ${notification.read ? "muted-dot" : ""}`} />
+                  <span>
+                    <b>{notification.title}</b>
+                    <small>{notification.body} · {formatChatTimeLabel(notification.createdAt)}</small>
+                  </span>
+                </button>
+              ))}
               <button
                 type="button"
                 className="notification-all"
-                onClick={() => {
-                  setNotificationsRead(true);
-                  setNotificationOpen(false);
-                  navigate("Messages");
-                }}
+                onClick={() => setNotificationOpen(false)}
               >
-                View all updates
+                Close notifications
               </button>
             </div>
           )}
