@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where } from "firebase/firestore";
 import {
@@ -161,6 +161,7 @@ type BuyerQuoteView = {
 };
 type FactoryCard = {
   id: string;
+  uid?: string;
   email: string;
   name: string;
   city: string;
@@ -171,6 +172,43 @@ type FactoryCard = {
   image: string;
   website: string;
   verified: boolean;
+};
+
+type BuyerPartner = {
+  id: string;
+  uid?: string;
+  email: string;
+  name: string;
+  buyerType?: string;
+  country?: string;
+};
+
+type ChatPartnerTarget = {
+  id?: string;
+  name: string;
+  partnerId?: string;
+  partnerEmail?: string;
+  partnerLocation?: string;
+  subject?: string;
+};
+
+type StoredChatMessage = {
+  id: string;
+  conversationKey: string;
+  buyerId: string;
+  buyerEmail: string;
+  buyerName: string;
+  factoryId: string;
+  factoryEmail: string;
+  factoryName: string;
+  factoryLocation?: string;
+  senderRole: DashboardRole;
+  senderId: string;
+  senderEmail: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+  isOnline?: boolean;
 };
 
 type FactoryOpportunity = {
@@ -231,8 +269,10 @@ function getRecord(value: unknown): Record<string, unknown> {
 function toFactoryCard(profile: FactoryDirectoryRecord, documentId: string): FactoryCard {
   const parsedCapacity = Number(profile.monthlyCapacity);
   const email = getText(profile.email).toLowerCase();
+  const uid = getText(profile.id) || (documentId.startsWith("local:") ? "" : documentId);
   return {
-    id: email ? `factory:${email}` : getText(profile.id) || documentId,
+    id: email ? `factory:${email}` : uid || documentId,
+    uid,
     email,
     name: getText(profile.companyName) || getText(profile.fullName) || "Factory name not provided",
     city: getText(profile.city),
@@ -267,6 +307,7 @@ function mergeFactoryCards(remoteFactories: FactoryCard[], localFactories: Facto
     factories.set(key, remoteFactory
       ? {
         ...remoteFactory,
+        uid: remoteFactory.uid || factory.uid,
         name: factory.name || remoteFactory.name,
         city: factory.city || remoteFactory.city,
         country: factory.country || remoteFactory.country,
@@ -279,6 +320,62 @@ function mergeFactoryCards(remoteFactories: FactoryCard[], localFactories: Facto
       : factory);
   }
   return [...factories.values()];
+}
+
+function toBuyerPartner(data: Record<string, unknown>, documentId: string): BuyerPartner | null {
+  const email = getText(data.email).toLowerCase();
+  const uid = getText(data.id) || (documentId.startsWith("local:") ? "" : documentId);
+  const name = getText(data.companyName) || getText(data.fullName);
+  if (!name && !email && !uid) return null;
+  return {
+    id: email ? `buyer:${email}` : uid || documentId,
+    uid,
+    email,
+    name: name || email || "Garment buyer",
+    buyerType: getText(data.buyerType),
+    country: getText(data.country),
+  };
+}
+
+function getLocalBuyerPartners(): BuyerPartner[] {
+  const buyers = new Map<string, BuyerPartner>();
+  for (const account of Object.values(getRegisteredAccounts())) {
+    if (account.role !== "BUYER") continue;
+    const partner = toBuyerPartner(
+      {
+        id: account.id,
+        email: account.email,
+        fullName: account.fullName,
+        companyName: account.companyName,
+        buyerType: account.buyerType,
+        country: account.country,
+      },
+      `local:${account.email.toLowerCase()}`,
+    );
+    if (partner) buyers.set(partner.email || partner.id, partner);
+  }
+  return [...buyers.values()];
+}
+
+function mergeBuyerPartners(remoteBuyers: BuyerPartner[], localBuyers: BuyerPartner[]): BuyerPartner[] {
+  const buyers = new Map<string, BuyerPartner>();
+  for (const buyer of remoteBuyers) {
+    buyers.set(buyer.email || buyer.id, buyer);
+  }
+  for (const buyer of localBuyers) {
+    const key = buyer.email || buyer.id;
+    const existing = buyers.get(key);
+    buyers.set(key, existing
+      ? {
+        ...existing,
+        uid: existing.uid || buyer.uid,
+        name: buyer.name || existing.name,
+        buyerType: buyer.buyerType || existing.buyerType,
+        country: buyer.country || existing.country,
+      }
+      : buyer);
+  }
+  return [...buyers.values()];
 }
 
 function toFactoryOpportunity(request: BuyerRequestRow): FactoryOpportunity {
@@ -381,6 +478,36 @@ type StatCardItem = {
   icon: LucideIcon;
   color: string;
   trend: string;
+};
+
+type WorkspaceSearchResult = {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  onSelect: () => void;
+};
+
+const WORKSPACE_SEARCH_PAGE_KEYWORDS: Record<string, string> = {
+  "Overview": "home dashboard summary stats",
+  "Find Factories": "marketplace suppliers manufacturers directory",
+  "Post Production Request": "create new rfq brief",
+  "My Requests": "rfq production briefs",
+  "Received Quotations": "quotes offers pricing compare",
+  "My Orders": "orders tracking production status",
+  "Messages": "chat inbox conversations partners",
+  "Saved Factories": "shortlist bookmarks favorites",
+  "Company Profile": "brand identity contact details",
+  "Factory Profile": "company cover photo moq capacity",
+  "Capabilities": "processes products workers machines lines",
+  "Available Capacity": "schedule monthly slots booking",
+  "Buyer Requests": "opportunities rfqs leads matching",
+  "Received Orders": "confirm orders production delivery",
+  "My Quotations": "sent quotes offers pricing",
+  "Production": "floor progress lines milestones",
+  "Reviews & Ratings": "feedback score buyer reviews",
+  "Verification Documents": "compliance audit certificates",
+  "Settings": "theme dark light account password reset delete",
 };
 
 function formatWorkspaceDate(date = new Date()): string {
@@ -686,6 +813,203 @@ function notifyOrdersUpdated() {
     channel.postMessage("updated");
     channel.close();
   }
+}
+
+const messageDatabaseName = "garmentconnect-messages";
+const messageStoreName = "messages";
+
+function buildConversationKey(
+  buyerEmail: string,
+  buyerId: string,
+  factoryEmail: string,
+  factoryId: string,
+  fallbackName: string,
+): string {
+  const buyerToken = buyerEmail.trim().toLowerCase() || buyerId.trim();
+  const factoryToken = factoryEmail.trim().toLowerCase() || factoryId.trim();
+  if (buyerToken && factoryToken) {
+    return `chat:${buyerToken}::${factoryToken}`.replace(/\//g, "_");
+  }
+  const safeName = fallbackName.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "partner";
+  return `demo:${safeName}`;
+}
+
+function openMessageDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(messageDatabaseName, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(messageStoreName)) {
+        request.result.createObjectStore(messageStoreName, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not open message storage."));
+  });
+}
+
+function saveStoredMessage(chatMessage: StoredChatMessage): Promise<void> {
+  return openMessageDatabase().then((database) => new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(messageStoreName, "readwrite");
+    transaction.objectStore(messageStoreName).put(chatMessage);
+    transaction.oncomplete = () => {
+      database.close();
+      resolve();
+    };
+    transaction.onerror = () => {
+      database.close();
+      reject(transaction.error ?? new Error("Could not save the message."));
+    };
+    transaction.onabort = () => {
+      database.close();
+      reject(transaction.error ?? new Error("Saving the message was cancelled."));
+    };
+  }));
+}
+
+function loadStoredMessages(
+  role: DashboardRole,
+  userIds: string[],
+  userEmail: string,
+): Promise<StoredChatMessage[]> {
+  return openMessageDatabase().then((database) => new Promise<StoredChatMessage[]>((resolve, reject) => {
+    const transaction = database.transaction(messageStoreName, "readonly");
+    const request = transaction.objectStore(messageStoreName).getAll() as IDBRequest<StoredChatMessage[]>;
+    request.onsuccess = () => {
+      database.close();
+      const email = userEmail.trim().toLowerCase();
+      const idSet = new Set(userIds.filter(Boolean));
+      resolve(
+        request.result
+          .filter((msg) => {
+            if (role === "buyer") {
+              return (
+                (msg.buyerId && idSet.has(msg.buyerId)) ||
+                (email && msg.buyerEmail.toLowerCase() === email) ||
+                (msg.senderRole === "buyer" && ((msg.senderId && idSet.has(msg.senderId)) || (email && msg.senderEmail.toLowerCase() === email)))
+              );
+            }
+            return (
+              (msg.factoryId && idSet.has(msg.factoryId)) ||
+              (email && msg.factoryEmail.toLowerCase() === email) ||
+              (msg.senderRole === "factory" && ((msg.senderId && idSet.has(msg.senderId)) || (email && msg.senderEmail.toLowerCase() === email)))
+            );
+          })
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+      );
+    };
+    request.onerror = () => {
+      database.close();
+      reject(request.error ?? new Error("Could not load saved messages."));
+    };
+  }));
+}
+
+function toStoredChatMessage(data: Record<string, unknown>, documentId: string): StoredChatMessage | null {
+  const text = getText(data.text);
+  const createdAt = getText(data.createdAt);
+  if (!text || !createdAt) return null;
+
+  const rawSenderRole = getText(data.senderRole).toLowerCase();
+  const senderRole: DashboardRole = rawSenderRole === "factory" ? "factory" : "buyer";
+  const buyerId = getText(data.buyerId);
+  const buyerEmail = getText(data.buyerEmail).toLowerCase();
+  const buyerName = getText(data.buyerName) || buyerEmail || "Garment buyer";
+  const factoryId = getText(data.factoryId);
+  const factoryEmail = getText(data.factoryEmail).toLowerCase();
+  const factoryName = getText(data.factoryName) || factoryEmail || "Factory";
+  const senderId = getText(data.senderId) || (senderRole === "buyer" ? buyerId : factoryId);
+  const senderEmail = getText(data.senderEmail).toLowerCase() || (senderRole === "buyer" ? buyerEmail : factoryEmail);
+  const senderName = getText(data.senderName) || (senderRole === "buyer" ? buyerName : factoryName);
+  const conversationKey =
+    getText(data.conversationKey) ||
+    getText(data.conversationId) ||
+    buildConversationKey(buyerEmail, buyerId, factoryEmail, factoryId, senderRole === "buyer" ? factoryName : buyerName);
+
+  return {
+    id: getText(data.id) || documentId,
+    conversationKey,
+    buyerId,
+    buyerEmail,
+    buyerName,
+    factoryId,
+    factoryEmail,
+    factoryName,
+    factoryLocation: getText(data.factoryLocation),
+    senderRole,
+    senderId,
+    senderEmail,
+    senderName,
+    text,
+    createdAt,
+    isOnline: true,
+  };
+}
+
+function mergeStoredMessages(current: StoredChatMessage[], incoming: StoredChatMessage[]): StoredChatMessage[] {
+  const messages = new Map(current.map((msg) => [msg.id, msg]));
+  for (const msg of incoming) {
+    const existing = messages.get(msg.id);
+    messages.set(
+      msg.id,
+      existing
+        ? { ...existing, ...msg, isOnline: Boolean(existing.isOnline || msg.isOnline) }
+        : msg,
+    );
+  }
+  return [...messages.values()].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+function notifyMessagesUpdated() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("garmentconnect:messages-updated"));
+  if (typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel("garmentconnect-messages");
+    channel.postMessage("updated");
+    channel.close();
+  }
+}
+
+function getMessageReadStorageKey(role: DashboardRole, email?: string): string {
+  const clean = email?.trim().toLowerCase();
+  return clean ? `techgarments_read_messages_${role}_${clean}` : `techgarments_read_messages_${role}`;
+}
+
+function loadMessageReadMap(role: DashboardRole, email?: string): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(getMessageReadStorageKey(role, email));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistMessageReadMap(readMap: Record<string, string>, role: DashboardRole, email?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(getMessageReadStorageKey(role, email), JSON.stringify(readMap));
+  } catch (error) {
+    console.warn("[Messages] Failed to persist read state:", error);
+  }
+}
+
+function formatChatTimeLabel(rawIso?: string): string {
+  if (!rawIso) return "Now";
+  const parsed = new Date(rawIso);
+  if (Number.isNaN(parsed.getTime())) return rawIso;
+  const now = new Date();
+  const sameDay =
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+  if (sameDay) {
+    return parsed.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  }
+  return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 async function shareProductionRequest(
@@ -1059,8 +1383,8 @@ function BuyerOverview({
   onNavigate,
   saved,
   onToggleSave,
-  onContact,
   onViewFactory,
+  onMessageFactory,
   firstName,
   requests,
   quotes,
@@ -1072,8 +1396,8 @@ function BuyerOverview({
   onNavigate: (label: string) => void;
   saved: string[];
   onToggleSave: (name: string) => void;
-  onContact: (title: string) => void;
   onViewFactory: (factory: FactoryCard) => void;
+  onMessageFactory: (factory: FactoryCard) => void;
   firstName: string;
   requests: BuyerRequestRow[];
   quotes: StoredQuote[];
@@ -1171,7 +1495,7 @@ function BuyerOverview({
               saved={saved.includes(factory.id)}
               onSave={() => onToggleSave(factory.id)}
               onContact={() => onViewFactory(factory)}
-              onMessage={() => onContact(`Contact ${factory.name}`)}
+              onMessage={() => onMessageFactory(factory)}
             />
           ))}
           {!factories.length && <p className="factory-directory-notice" role="status">{factoriesLoading ? "Loading registered factory profiles..." : "No registered factory profiles are available yet."}</p>}
@@ -1763,6 +2087,7 @@ function BuyerQuotations({
   onContact,
   onNavigate,
   onRequestOrder,
+  onMessagePartner,
   orders,
   quotes: storedQuotes,
   quoteFeedError,
@@ -1770,6 +2095,7 @@ function BuyerQuotations({
   onContact: (title: string) => void;
   onNavigate: (label: string) => void;
   onRequestOrder: (quote: StoredQuote) => Promise<RequestSubmissionResult>;
+  onMessagePartner?: (target: ChatPartnerTarget) => void;
   orders: DashboardOrder[];
   quotes: StoredQuote[];
   quoteFeedError: string;
@@ -1845,6 +2171,24 @@ function BuyerQuotations({
               </dl>
               <div className="modal-actions">
                 <button className="cancel-button" onClick={() => setSelectedQuote(null)}>Close</button>
+                {onMessagePartner && (
+                  <button
+                    className="cancel-button"
+                    onClick={() => {
+                      const targetQuote = selectedQuote;
+                      setSelectedQuote(null);
+                      onMessagePartner({
+                        name: targetQuote.factoryName,
+                        partnerId: targetQuote.factoryId,
+                        partnerEmail: targetQuote.factoryEmail,
+                        partnerLocation: targetQuote.factoryLocation,
+                        subject: `Quotation for ${targetQuote.product}`,
+                      });
+                    }}
+                  >
+                    <MessageSquare size={14} /> Message factory
+                  </button>
+                )}
                 <button className="workspace-primary-button" disabled={Boolean(activeOrder)} onClick={() => beginOrderRequest(selectedQuote)}>{activeOrder?.status === "CONFIRMED" ? "Order confirmed" : activeOrder ? "Order request sent" : "Request order"} <ArrowRight size={14} /></button>
               </div>
             </section>
@@ -1930,6 +2274,7 @@ function OrdersPage({
   orders,
   onConfirmOrder,
   onRetryOrder,
+  onMessagePartner,
   feedError,
 }: {
   factory?: boolean;
@@ -1937,6 +2282,7 @@ function OrdersPage({
   orders: DashboardOrder[];
   onConfirmOrder?: (orderId: string) => Promise<void>;
   onRetryOrder?: (orderId: string) => Promise<void>;
+  onMessagePartner?: (target: ChatPartnerTarget) => void;
   feedError: string;
 }) {
   const [filter, setFilter] = useState("All orders");
@@ -2043,6 +2389,23 @@ function OrdersPage({
               {!factory && !selectedOrder.isOnline && onRetryOrder && selectedOrder.status === "PENDING_FACTORY_CONFIRMATION" && (
                 <button className="cancel-button" disabled={retryingOrderId === selectedOrder.id} onClick={() => void retryOrder(selectedOrder.id)}>
                   {retryingOrderId === selectedOrder.id ? "Syncing..." : "Sync online"}
+                </button>
+              )}
+              {onMessagePartner && (
+                <button
+                  className="cancel-button"
+                  onClick={() => {
+                    const orderRef = selectedOrder;
+                    setSelectedOrder(null);
+                    onMessagePartner({
+                      name: factory ? orderRef.buyerName : orderRef.factoryName,
+                      partnerId: factory ? orderRef.buyerId : orderRef.factoryId,
+                      partnerEmail: factory ? orderRef.buyerEmail : orderRef.factoryEmail,
+                      subject: `Order ${orderRef.id} · ${orderRef.product}`,
+                    });
+                  }}
+                >
+                  <MessageSquare size={14} /> {factory ? "Message buyer" : "Message factory"}
                 </button>
               )}
               <button className="workspace-primary-button" onClick={() => setSelectedOrder(null)}>Close</button>
@@ -2992,6 +3355,7 @@ function BuyerGenericPage({
   onToggleSave,
   factories,
   onViewFactory,
+  onMessagePartner,
   requests,
   quotes,
   orders,
@@ -3006,6 +3370,14 @@ function BuyerGenericPage({
   onChangeBuyerTheme,
   onResetBuyerAccount,
   onDeleteBuyerAccount,
+  conversations,
+  storedMessages,
+  messageFeedError,
+  onSendMessage,
+  pendingChatTarget,
+  onClearPendingChatTarget,
+  readMessagesMap,
+  onMarkConversationRead,
 }: {
   page: string;
   onContact: (title: string) => void;
@@ -3014,6 +3386,7 @@ function BuyerGenericPage({
   onToggleSave: (name: string) => void;
   factories: FactoryCard[];
   onViewFactory: (factory: FactoryCard) => void;
+  onMessagePartner: (target: ChatPartnerTarget) => void;
   requests: BuyerRequestRow[];
   quotes: StoredQuote[];
   orders: DashboardOrder[];
@@ -3028,12 +3401,20 @@ function BuyerGenericPage({
   onChangeBuyerTheme?: (theme: BuyerTheme) => Promise<void> | void;
   onResetBuyerAccount?: () => Promise<string>;
   onDeleteBuyerAccount?: (password: string) => Promise<void>;
+  conversations: ChatConversation[];
+  storedMessages: StoredChatMessage[];
+  messageFeedError: string;
+  onSendMessage: (conversation: ChatConversation, text: string) => Promise<void>;
+  pendingChatTarget: ChatPartnerTarget | null;
+  onClearPendingChatTarget: () => void;
+  readMessagesMap: Record<string, string>;
+  onMarkConversationRead: (conversation: ChatConversation) => void;
 }) {
   if (page === "Find Factories") return null;
   if (page === "Post Production Request") return null;
   if (page === "My Requests") return <BuyerRequestsPage requests={requests} storageError={storageError} onNewRequest={() => onNavigate("Post Production Request")} />;
-  if (page === "Received Quotations") return <BuyerQuotations onContact={onContact} onNavigate={onNavigate} onRequestOrder={onRequestOrder} orders={orders} quotes={quotes} quoteFeedError={quoteFeedError} />;
-  if (page === "My Orders") return <OrdersPage onContact={onContact} orders={orders} onRetryOrder={onRetryOrder} feedError={orderFeedError} />;
+  if (page === "Received Quotations") return <BuyerQuotations onContact={onContact} onNavigate={onNavigate} onRequestOrder={onRequestOrder} onMessagePartner={onMessagePartner} orders={orders} quotes={quotes} quoteFeedError={quoteFeedError} />;
+  if (page === "My Orders") return <OrdersPage onContact={onContact} orders={orders} onRetryOrder={onRetryOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
   if (page === "Saved Factories") {
     return (
       <>
@@ -3057,7 +3438,22 @@ function BuyerGenericPage({
       />
     );
   }
-  return <UtilityPage page={page} role="buyer" onContact={onContact} quotes={quotes} orders={orders} />;
+  return (
+    <UtilityPage
+      page={page}
+      role="buyer"
+      onContact={onContact}
+      onNavigate={onNavigate}
+      conversations={conversations}
+      storedMessages={storedMessages}
+      messageFeedError={messageFeedError}
+      onSendMessage={onSendMessage}
+      pendingChatTarget={pendingChatTarget}
+      onClearPendingChatTarget={onClearPendingChatTarget}
+      readMessagesMap={readMessagesMap}
+      onMarkConversationRead={onMarkConversationRead}
+    />
+  );
 }
 
 function FactoryGenericPage({
@@ -3066,6 +3462,7 @@ function FactoryGenericPage({
   onNavigate,
   onViewOpportunity,
   onQuoteOpportunity,
+  onMessagePartner,
   quotes,
   quoteFeedError,
   orders,
@@ -3079,12 +3476,21 @@ function FactoryGenericPage({
   onDeleteFactoryAccount,
   requests,
   requestFeedError,
+  conversations,
+  storedMessages,
+  messageFeedError,
+  onSendMessage,
+  pendingChatTarget,
+  onClearPendingChatTarget,
+  readMessagesMap,
+  onMarkConversationRead,
 }: {
   page: string;
   onContact: (title: string) => void;
   onNavigate: (label: string) => void;
   onViewOpportunity: (request: FactoryOpportunity) => void;
   onQuoteOpportunity: (request: FactoryOpportunity) => void;
+  onMessagePartner: (target: ChatPartnerTarget) => void;
   quotes: StoredQuote[];
   quoteFeedError: string;
   orders: DashboardOrder[];
@@ -3098,6 +3504,14 @@ function FactoryGenericPage({
   onDeleteFactoryAccount?: (password: string) => Promise<void>;
   requests: FactoryOpportunity[];
   requestFeedError: string;
+  conversations: ChatConversation[];
+  storedMessages: StoredChatMessage[];
+  messageFeedError: string;
+  onSendMessage: (conversation: ChatConversation, text: string) => Promise<void>;
+  pendingChatTarget: ChatPartnerTarget | null;
+  onClearPendingChatTarget: () => void;
+  readMessagesMap: Record<string, string>;
+  onMarkConversationRead: (conversation: ChatConversation) => void;
 }) {
   if (page === "Factory Profile") {
     if (!factoryProfile || !onSaveFactoryProfile) {
@@ -3107,7 +3521,7 @@ function FactoryGenericPage({
   }
   if (page === "Available Capacity") return <CapacityManagement onContact={onContact} onNavigate={onNavigate} factoryProfile={factoryProfile} orders={orders} onSaveFactoryProfile={onSaveFactoryProfile} />;
   if (page === "Buyer Requests") return <FactoryRequests onViewOpportunity={onViewOpportunity} onQuoteOpportunity={onQuoteOpportunity} requests={requests} requestFeedError={requestFeedError} />;
-  if (page === "Received Orders") return <OrdersPage factory onContact={onContact} orders={orders} onConfirmOrder={onConfirmOrder} feedError={orderFeedError} />;
+  if (page === "Received Orders") return <OrdersPage factory onContact={onContact} orders={orders} onConfirmOrder={onConfirmOrder} onMessagePartner={onMessagePartner} feedError={orderFeedError} />;
   if (page === "My Quotations") return <FactoryQuotations onContact={onContact} quotes={quotes} orders={orders} quoteFeedError={quoteFeedError} />;
   if (page === "Capabilities") {
     if (!factoryProfile || !onSaveFactoryProfile) {
@@ -3136,7 +3550,23 @@ function FactoryGenericPage({
       />
     );
   }
-  return <UtilityPage page={page} role="factory" onContact={onContact} requests={requests} orders={orders} factoryProfile={factoryProfile} />;
+  return (
+    <UtilityPage
+      page={page}
+      role="factory"
+      onContact={onContact}
+      onNavigate={onNavigate}
+      factoryProfile={factoryProfile}
+      conversations={conversations}
+      storedMessages={storedMessages}
+      messageFeedError={messageFeedError}
+      onSendMessage={onSendMessage}
+      pendingChatTarget={pendingChatTarget}
+      onClearPendingChatTarget={onClearPendingChatTarget}
+      readMessagesMap={readMessagesMap}
+      onMarkConversationRead={onMarkConversationRead}
+    />
+  );
 }
 
 function CapabilitiesPage({
@@ -3362,27 +3792,45 @@ function UtilityPage({
   page,
   role,
   onContact,
-  requests = [],
-  quotes = [],
-  orders = [],
+  onNavigate,
+  conversations = [],
+  storedMessages = [],
+  messageFeedError = "",
+  onSendMessage,
+  pendingChatTarget = null,
+  onClearPendingChatTarget,
+  readMessagesMap = {},
+  onMarkConversationRead,
   factoryProfile,
 }: {
   page: string;
   role: DashboardRole;
   onContact: (title: string) => void;
-  requests?: FactoryOpportunity[];
-  quotes?: StoredQuote[];
-  orders?: DashboardOrder[];
+  onNavigate: (label: string) => void;
+  conversations?: ChatConversation[];
+  storedMessages?: StoredChatMessage[];
+  messageFeedError?: string;
+  onSendMessage?: (conversation: ChatConversation, text: string) => Promise<void>;
+  pendingChatTarget?: ChatPartnerTarget | null;
+  onClearPendingChatTarget?: () => void;
+  readMessagesMap?: Record<string, string>;
+  onMarkConversationRead?: (conversation: ChatConversation) => void;
   factoryProfile?: FactoryProfileDetails;
 }) {
-  if (page === "Messages") {
+  if (page === "Messages" && onSendMessage) {
     return (
       <MessagesPage
         role={role}
         onContact={onContact}
-        requests={requests}
-        quotes={quotes}
-        orders={orders}
+        onNavigate={onNavigate}
+        conversations={conversations}
+        storedMessages={storedMessages}
+        messageFeedError={messageFeedError}
+        onSendMessage={onSendMessage}
+        pendingTarget={pendingChatTarget}
+        onClearPendingTarget={onClearPendingChatTarget}
+        readMessagesMap={readMessagesMap}
+        onMarkRead={onMarkConversationRead}
       />
     );
   }
@@ -3390,7 +3838,7 @@ function UtilityPage({
   if (page === "Reviews & Ratings") return <ReviewsPage />;
   if (page === "Verification Documents") return <DocumentsPage factoryProfile={factoryProfile} />;
   if (page === "Settings") return <SettingsPage onContact={onContact} />;
-  return <EmptyState title={page} description="This workspace is ready for your next step. Add details or explore the other dashboard tools." action="Back to overview" onAction={() => onContact("Overview")} />;
+  return <EmptyState title={page} description="This workspace is ready for your next step. Add details or explore the other dashboard tools." action="Back to overview" onAction={() => onNavigate("Overview")} />;
 }
 
 function CompanyProfile({ onContact }: { onContact: (title: string) => void }) {
@@ -3407,15 +3855,22 @@ type ChatMessage = {
   sender: "me" | "them";
   text: string;
   time: string;
+  createdAt?: string;
 };
 
 type ChatConversation = {
+  id: string;
   name: string;
+  partnerId?: string;
+  partnerEmail?: string;
+  partnerLocation?: string;
   partnerRoleLabel: string;
   subject: string;
   time: string;
+  latestAt: string;
   unread: boolean;
   color: string;
+  isDemo?: boolean;
   messages: ChatMessage[];
 };
 
@@ -3424,16 +3879,190 @@ function buildRoleConversations(
   requests: FactoryOpportunity[],
   quotes: StoredQuote[],
   orders: DashboardOrder[],
+  factories: FactoryCard[] = [],
+  buyers: BuyerPartner[] = [],
+  storedMessages: StoredChatMessage[] = [],
+  readMessagesMap: Record<string, string> = {},
 ): ChatConversation[] {
+  const colors = ["mint", "blue", "amber"];
+  const conversations: ChatConversation[] = [];
+
+  const findExistingConversation = (
+    email?: string,
+    id?: string,
+    name?: string,
+    conversationKey?: string,
+  ): ChatConversation | undefined => {
+    const cleanEmail = email?.trim().toLowerCase() || "";
+    const cleanId = id?.trim() || "";
+    const cleanName = name?.trim().toLowerCase() || "";
+    return conversations.find((conv) => {
+      if (conversationKey && conv.id === conversationKey) return true;
+      if (cleanEmail && conv.partnerEmail && conv.partnerEmail.toLowerCase() === cleanEmail) return true;
+      if (cleanId && conv.partnerId && conv.partnerId === cleanId) return true;
+      if (!cleanEmail && !cleanId && cleanName && conv.name.toLowerCase() === cleanName) return true;
+      if (conv.isDemo && cleanName && conv.name.toLowerCase() === cleanName) return true;
+      return false;
+    });
+  };
+
+  const upsertPartner = (partner: {
+    id?: string;
+    name: string;
+    partnerId?: string;
+    partnerEmail?: string;
+    partnerLocation?: string;
+    partnerRoleLabel: string;
+    subject: string;
+    time: string;
+    latestAt?: string;
+    unread?: boolean;
+    isDemo?: boolean;
+    messages?: ChatMessage[];
+  }): ChatConversation => {
+    const cleanName = partner.name.trim() || "Partner";
+    const cleanEmail = partner.partnerEmail?.trim().toLowerCase() || "";
+    const cleanId = partner.partnerId?.trim() || "";
+    const existing = findExistingConversation(cleanEmail, cleanId, cleanName, partner.id);
+    if (existing) {
+      if (!existing.partnerId && cleanId) existing.partnerId = cleanId;
+      if (!existing.partnerEmail && cleanEmail) existing.partnerEmail = cleanEmail;
+      if (!existing.partnerLocation && partner.partnerLocation) existing.partnerLocation = partner.partnerLocation;
+      if (existing.name === existing.partnerEmail && cleanName !== cleanEmail) existing.name = cleanName;
+      return existing;
+    }
+
+    const convId =
+      partner.id ||
+      (cleanEmail
+        ? `email:${cleanEmail}`
+        : cleanId
+          ? `id:${cleanId}`
+          : `name:${cleanName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}`);
+
+    const created: ChatConversation = {
+      id: convId,
+      name: cleanName,
+      partnerId: cleanId || undefined,
+      partnerEmail: cleanEmail || undefined,
+      partnerLocation: partner.partnerLocation || undefined,
+      partnerRoleLabel: partner.partnerRoleLabel,
+      subject: partner.subject,
+      time: partner.time,
+      latestAt: partner.latestAt || "",
+      unread: Boolean(partner.unread),
+      color: colors[conversations.length % colors.length],
+      isDemo: partner.isDemo,
+      messages: partner.messages ? [...partner.messages] : [],
+    };
+    conversations.push(created);
+    return created;
+  };
+
+  // 1. Seed conversations from any real messages sent or received
+  for (const msg of storedMessages) {
+    const partnerName = role === "buyer" ? msg.factoryName : msg.buyerName;
+    const partnerEmail = role === "buyer" ? msg.factoryEmail : msg.buyerEmail;
+    const partnerId = role === "buyer" ? msg.factoryId : msg.buyerId;
+    const isDemoMsg = msg.conversationKey.startsWith("demo:") || (!partnerEmail && !partnerId);
+
+    const conv = upsertPartner({
+      id: isDemoMsg ? msg.conversationKey : undefined,
+      name: partnerName || partnerEmail || (role === "buyer" ? "Factory" : "Buyer"),
+      partnerId,
+      partnerEmail,
+      partnerLocation: role === "buyer" ? msg.factoryLocation : undefined,
+      partnerRoleLabel:
+        role === "buyer"
+          ? `Factory · ${msg.factoryLocation || "Registered Partner"}`
+          : "Buyer · Direct Inquiry",
+      subject: msg.senderRole === role ? `You: ${msg.text}` : msg.text,
+      time: formatChatTimeLabel(msg.createdAt),
+      latestAt: msg.createdAt,
+      isDemo: isDemoMsg,
+    });
+
+    if (!conv.messages.some((item) => item.id === msg.id)) {
+      conv.messages.push({
+        id: msg.id,
+        sender: msg.senderRole === role ? "me" : "them",
+        text: msg.text,
+        time: formatChatTimeLabel(msg.createdAt),
+        createdAt: msg.createdAt,
+      });
+    }
+    if (msg.createdAt >= conv.latestAt) {
+      conv.latestAt = msg.createdAt;
+      conv.time = formatChatTimeLabel(msg.createdAt);
+      conv.subject = msg.senderRole === role ? `You: ${msg.text}` : msg.text;
+    }
+  }
+
+  // 2. Add partners from orders, quotes, requests, and registered directories
   if (role === "factory") {
+    for (const order of orders) {
+      const buyerName = order.buyerName?.trim();
+      if (!buyerName && !order.buyerEmail && !order.buyerId) continue;
+      upsertPartner({
+        name: buyerName || order.buyerEmail || "Buyer",
+        partnerId: order.buyerId,
+        partnerEmail: order.buyerEmail,
+        partnerRoleLabel: "Buyer · Active Order",
+        subject: `Order ${order.id} · ${order.product}`,
+        time: order.createdAt ? formatChatTimeLabel(order.createdAt) : "Order",
+      });
+    }
+
+    for (const quote of quotes) {
+      const buyerName = quote.buyerName?.trim();
+      if (!buyerName && !quote.buyerEmail && !quote.buyerId) continue;
+      upsertPartner({
+        name: buyerName || quote.buyerEmail || "Buyer",
+        partnerId: quote.buyerId,
+        partnerEmail: quote.buyerEmail,
+        partnerRoleLabel: "Buyer · Quotation",
+        subject: `Quotation for ${quote.product}`,
+        time: quote.createdAt ? formatChatTimeLabel(quote.createdAt) : "Quote",
+      });
+    }
+
+    for (const req of requests) {
+      const buyerName = req.buyer?.trim();
+      if (!buyerName && !req.buyerEmail && !req.buyerId) continue;
+      upsertPartner({
+        name: buyerName || req.buyerEmail || "Garment buyer",
+        partnerId: req.buyerId,
+        partnerEmail: req.buyerEmail,
+        partnerLocation: req.location,
+        partnerRoleLabel: `Buyer · ${req.location || "RFQ Inquiry"}`,
+        subject: `RFQ · ${req.product}`,
+        time: req.createdAt ? formatChatTimeLabel(req.createdAt) : "RFQ",
+      });
+    }
+
+    for (const buyer of buyers) {
+      upsertPartner({
+        name: buyer.name,
+        partnerId: buyer.uid,
+        partnerEmail: buyer.email,
+        partnerLocation: buyer.country,
+        partnerRoleLabel: `Buyer · ${buyer.buyerType || "Registered Brand"}`,
+        subject: "Start a conversation",
+        time: "Registered",
+      });
+    }
+
     const baseBuyers: ChatConversation[] = [
       {
+        id: "demo:my-brand",
         name: "My Brand",
         partnerRoleLabel: "Buyer · Clothing Brand",
         subject: "Re: Crewneck tee production quote",
         time: "10:42 AM",
+        latestAt: "",
         unread: true,
         color: "mint",
+        isDemo: true,
         messages: [
           {
             id: "mb-1",
@@ -3456,12 +4085,15 @@ function buildRoleConversations(
         ],
       },
       {
+        id: "demo:zap-shop",
         name: "Zap Shop",
         partnerRoleLabel: "Buyer · Streetwear Retail",
         subject: "Question on MOQ & hoodie delivery lead time",
         time: "Yesterday",
+        latestAt: "",
         unread: true,
         color: "blue",
+        isDemo: true,
         messages: [
           {
             id: "zs-1",
@@ -3484,12 +4116,15 @@ function buildRoleConversations(
         ],
       },
       {
+        id: "demo:nexar",
         name: "Nexar",
         partnerRoleLabel: "Buyer · Apparel Importer",
         subject: "PO & 30% escrow deposit confirmation",
         time: "Nov 09",
+        latestAt: "",
         unread: false,
         color: "amber",
+        isDemo: true,
         messages: [
           {
             id: "nx-1",
@@ -3507,171 +4142,176 @@ function buildRoleConversations(
       },
     ];
 
-    const knownNames = new Set(baseBuyers.map((c) => c.name.toLowerCase()));
-    const liveBuyers: ChatConversation[] = [];
-    const liveColors = ["mint", "blue", "amber"];
-
+    for (const demo of baseBuyers) {
+      const existing = findExistingConversation(undefined, undefined, demo.name, demo.id);
+      if (existing) {
+        existing.messages = [...demo.messages, ...existing.messages];
+        existing.isDemo = existing.partnerEmail || existing.partnerId ? existing.isDemo : true;
+      } else {
+        conversations.push(demo);
+      }
+    }
+  } else {
     for (const order of orders) {
-      const buyerName = order.buyerName?.trim();
-      if (!buyerName || buyerName === "Buyer" || buyerName === "Brand Buyer") continue;
-      if (knownNames.has(buyerName.toLowerCase())) continue;
-      knownNames.add(buyerName.toLowerCase());
-      liveBuyers.push({
-        name: buyerName,
-        partnerRoleLabel: "Buyer · Active Order",
-        subject: `Order milestone update · ${order.product}`,
-        time: "Recently",
+      const factoryName = order.factoryName?.trim();
+      if (!factoryName && !order.factoryEmail && !order.factoryId) continue;
+      upsertPartner({
+        name: factoryName || order.factoryEmail || "Factory",
+        partnerId: order.factoryId,
+        partnerEmail: order.factoryEmail,
+        partnerRoleLabel: "Factory · Active Order",
+        subject: `Order ${order.id} · ${order.product}`,
+        time: order.createdAt ? formatChatTimeLabel(order.createdAt) : "Order",
+      });
+    }
+
+    for (const quote of quotes) {
+      const factoryName = quote.factoryName?.trim();
+      if (!factoryName && !quote.factoryEmail && !quote.factoryId) continue;
+      upsertPartner({
+        name: factoryName || quote.factoryEmail || "Factory",
+        partnerId: quote.factoryId,
+        partnerEmail: quote.factoryEmail,
+        partnerLocation: quote.factoryLocation,
+        partnerRoleLabel: `Factory · ${quote.factoryLocation || "Verified Partner"}`,
+        subject: `Quotation for ${quote.product}`,
+        time: quote.createdAt ? formatChatTimeLabel(quote.createdAt) : "Quote",
+      });
+    }
+
+    for (const factory of factories) {
+      const location = [factory.city, factory.country].filter(Boolean).join(", ");
+      upsertPartner({
+        name: factory.name,
+        partnerId: factory.uid,
+        partnerEmail: factory.email,
+        partnerLocation: location,
+        partnerRoleLabel: `Factory · ${location || "Registered Partner"}`,
+        subject: factory.products.length ? `Capabilities · ${factory.products.slice(0, 2).join(", ")}` : "Start a conversation",
+        time: "Registered",
+      });
+    }
+
+    const baseFactories: ChatConversation[] = [
+      {
+        id: "demo:evergreen-apparel-ltd.",
+        name: "Evergreen Apparel Ltd.",
+        partnerRoleLabel: "Factory · Dhaka, Bangladesh",
+        subject: "Re: Organic cotton tee production",
+        time: "10:42 AM",
+        latestAt: "",
         unread: true,
-        color: liveColors[liveBuyers.length % liveColors.length],
+        color: "mint",
+        isDemo: true,
         messages: [
           {
-            id: `ord-${order.id}-1`,
+            id: "ea-1",
             sender: "them",
-            text: `Hi team, checking on the cutting and sewing schedule for ${order.product} (${order.quantity}).`,
-            time: "Earlier today",
+            text: "Hi! We reviewed the tech pack and can confirm we can meet the requested delivery date. We'll send the updated sample photos shortly.",
+            time: "10:24 AM",
           },
           {
-            id: `ord-${order.id}-2`,
+            id: "ea-2",
             sender: "me",
-            text: "Everything is on schedule — we'll upload inline QC photos before packing begins.",
-            time: "Earlier today",
+            text: "That sounds great, thank you! Please include a close-up of the fabric texture if possible.",
+            time: "10:31 AM",
+          },
+          {
+            id: "ea-3",
+            sender: "them",
+            text: "Absolutely — we'll share those this afternoon.",
+            time: "10:42 AM",
           },
         ],
-      });
-    }
-
-    for (const req of requests) {
-      const buyerName = req.buyer?.trim();
-      if (!buyerName || buyerName === "Buyer" || buyerName === "Brand Buyer") continue;
-      if (knownNames.has(buyerName.toLowerCase())) continue;
-      knownNames.add(buyerName.toLowerCase());
-      liveBuyers.push({
-        name: buyerName,
-        partnerRoleLabel: `Buyer · ${req.location || "RFQ Inquiry"}`,
-        subject: `RFQ inquiry · ${req.product}`,
-        time: "New RFQ",
+      },
+      {
+        id: "demo:meridian-garments",
+        name: "Meridian Garments",
+        partnerRoleLabel: "Factory · Gazipur, Bangladesh",
+        subject: "Updated quotation for your RFQ",
+        time: "Yesterday",
+        latestAt: "",
         unread: true,
-        color: liveColors[liveBuyers.length % liveColors.length],
+        color: "blue",
+        isDemo: true,
         messages: [
           {
-            id: `req-${req.id}-1`,
+            id: "mg-1",
             sender: "them",
-            text: `Hi! We submitted an RFQ for ${req.product} (${req.quantity}). Could you confirm your earliest production slot and sample lead time?`,
-            time: "New RFQ",
+            text: "Hello! We revised our quotation for Classic Pique Polos to $5.65/pc for 3,000 units with a 42-day production lead time.",
+            time: "Yesterday",
+          },
+          {
+            id: "mg-2",
+            sender: "me",
+            text: "Thanks! Can you confirm 30% deposit and 70% against B/L escrow terms?",
+            time: "Yesterday",
+          },
+          {
+            id: "mg-3",
+            sender: "them",
+            text: "Yes, confirmed — milestone terms are locked into the updated quote.",
+            time: "Yesterday",
           },
         ],
-      });
+      },
+      {
+        id: "demo:thread-loom-works",
+        name: "Thread & Loom Works",
+        partnerRoleLabel: "Factory · Narayanganj, Bangladesh",
+        subject: "Sample approval and next steps",
+        time: "Nov 09",
+        latestAt: "",
+        unread: false,
+        color: "amber",
+        isDemo: true,
+        messages: [
+          {
+            id: "tl-1",
+            sender: "them",
+            text: "Pre-production sample passed internal fit measurements and shipped via DHL Express.",
+            time: "Nov 09",
+          },
+          {
+            id: "tl-2",
+            sender: "me",
+            text: "Received and approved — please proceed with bulk fabric booking.",
+            time: "Nov 09",
+          },
+        ],
+      },
+    ];
+
+    for (const demo of baseFactories) {
+      const existing = findExistingConversation(undefined, undefined, demo.name, demo.id);
+      if (existing) {
+        existing.messages = [...demo.messages, ...existing.messages];
+        existing.isDemo = existing.partnerEmail || existing.partnerId ? existing.isDemo : true;
+      } else {
+        conversations.push(demo);
+      }
     }
-
-    return [...liveBuyers.slice(0, 2), ...baseBuyers];
   }
 
-  const baseFactories: ChatConversation[] = [
-    {
-      name: "Evergreen Apparel Ltd.",
-      partnerRoleLabel: "Factory · Dhaka, Bangladesh",
-      subject: "Re: Organic cotton tee production",
-      time: "10:42 AM",
-      unread: true,
-      color: "mint",
-      messages: [
-        {
-          id: "ea-1",
-          sender: "them",
-          text: "Hi! We reviewed the tech pack and can confirm we can meet the requested delivery date. We'll send the updated sample photos shortly.",
-          time: "10:24 AM",
-        },
-        {
-          id: "ea-2",
-          sender: "me",
-          text: "That sounds great, thank you! Please include a close-up of the fabric texture if possible.",
-          time: "10:31 AM",
-        },
-        {
-          id: "ea-3",
-          sender: "them",
-          text: "Absolutely — we'll share those this afternoon.",
-          time: "10:42 AM",
-        },
-      ],
-    },
-    {
-      name: "Meridian Garments",
-      partnerRoleLabel: "Factory · Gazipur, Bangladesh",
-      subject: "Updated quotation for your RFQ",
-      time: "Yesterday",
-      unread: true,
-      color: "blue",
-      messages: [
-        {
-          id: "mg-1",
-          sender: "them",
-          text: "Hello! We revised our quotation for Classic Pique Polos to $5.65/pc for 3,000 units with a 42-day production lead time.",
-          time: "Yesterday",
-        },
-        {
-          id: "mg-2",
-          sender: "me",
-          text: "Thanks! Can you confirm 30% deposit and 70% against B/L escrow terms?",
-          time: "Yesterday",
-        },
-        {
-          id: "mg-3",
-          sender: "them",
-          text: "Yes, confirmed — milestone terms are locked into the updated quote.",
-          time: "Yesterday",
-        },
-      ],
-    },
-    {
-      name: "Thread & Loom Works",
-      partnerRoleLabel: "Factory · Narayanganj, Bangladesh",
-      subject: "Sample approval and next steps",
-      time: "Nov 09",
-      unread: false,
-      color: "amber",
-      messages: [
-        {
-          id: "tl-1",
-          sender: "them",
-          text: "Pre-production sample passed internal fit measurements and shipped via DHL Express.",
-          time: "Nov 09",
-        },
-        {
-          id: "tl-2",
-          sender: "me",
-          text: "Received and approved — please proceed with bulk fabric booking.",
-          time: "Nov 09",
-        },
-      ],
-    },
-  ];
-
-  const knownFactories = new Set(baseFactories.map((c) => c.name.toLowerCase()));
-  const liveFactories: ChatConversation[] = [];
-  for (const quote of quotes) {
-    const factoryName = quote.factoryName?.trim();
-    if (!factoryName || knownFactories.has(factoryName.toLowerCase())) continue;
-    knownFactories.add(factoryName.toLowerCase());
-    liveFactories.push({
-      name: factoryName,
-      partnerRoleLabel: `Factory · ${quote.factoryLocation || "Verified Partner"}`,
-      subject: `Quotation for ${quote.product}`,
-      time: "New quote",
-      unread: true,
-      color: "mint",
-      messages: [
-        {
-          id: `qt-${quote.id}-1`,
-          sender: "them",
-          text: `Hello! We sent a quotation for ${quote.product} at $${quote.pricePerUnit}/unit (${quote.leadTime} lead time). Let us know if you'd like fabric swatches.`,
-          time: "Recent",
-        },
-      ],
-    });
+  for (const conv of conversations) {
+    const readAt = readMessagesMap[conv.id] || readMessagesMap[conv.name] || "";
+    const incomingRealMessages = conv.messages.filter((m) => m.sender === "them" && m.createdAt);
+    if (incomingRealMessages.length > 0) {
+      const latestIncomingAt = incomingRealMessages[incomingRealMessages.length - 1].createdAt || "";
+      conv.unread = !readAt || latestIncomingAt > readAt;
+    } else if (readAt) {
+      conv.unread = false;
+    }
   }
 
-  return [...liveFactories.slice(0, 2), ...baseFactories];
+  return conversations.sort((left, right) => {
+    if (left.latestAt && right.latestAt) return right.latestAt.localeCompare(left.latestAt);
+    if (left.latestAt) return -1;
+    if (right.latestAt) return 1;
+    if (!left.isDemo && right.isDemo) return -1;
+    if (left.isDemo && !right.isDemo) return 1;
+    return 0;
+  });
 }
 
 const GREETING_NAME_PREFIXES = new Set([
@@ -3693,52 +4333,116 @@ function getGreetingDisplayName(rawName: string, fallback: string): string {
 function MessagesPage({
   role,
   onContact,
-  requests,
-  quotes,
-  orders,
+  onNavigate,
+  conversations,
+  storedMessages,
+  messageFeedError,
+  onSendMessage,
+  pendingTarget,
+  onClearPendingTarget,
+  readMessagesMap,
+  onMarkRead,
 }: {
   role: DashboardRole;
   onContact: (title: string) => void;
-  requests: FactoryOpportunity[];
-  quotes: StoredQuote[];
-  orders: DashboardOrder[];
+  onNavigate: (label: string) => void;
+  conversations: ChatConversation[];
+  storedMessages: StoredChatMessage[];
+  messageFeedError: string;
+  onSendMessage: (conversation: ChatConversation, text: string) => Promise<void>;
+  pendingTarget?: ChatPartnerTarget | null;
+  onClearPendingTarget?: () => void;
+  readMessagesMap: Record<string, string>;
+  onMarkRead?: (conversation: ChatConversation) => void;
 }) {
-  const conversations = buildRoleConversations(role, requests, quotes, orders);
-  const [selectedName, setSelectedName] = useState<string>(() => conversations[0]?.name ?? "");
+  const allConversations = useMemo(() => {
+    if (!pendingTarget) return conversations;
+    const targetEmail = pendingTarget.partnerEmail?.trim().toLowerCase() || "";
+    const targetId = pendingTarget.partnerId?.trim() || "";
+    const targetName = pendingTarget.name.trim().toLowerCase();
+    const exists = conversations.some(
+      (conv) =>
+        (targetEmail && conv.partnerEmail?.toLowerCase() === targetEmail) ||
+        (targetId && conv.partnerId === targetId) ||
+        conv.name.toLowerCase() === targetName,
+    );
+    if (exists) return conversations;
+
+    const syntheticId = targetEmail
+      ? `email:${targetEmail}`
+      : targetId
+        ? `id:${targetId}`
+        : `name:${targetName.replace(/[^a-z0-9._-]+/g, "-")}`;
+    const synthetic: ChatConversation = {
+      id: syntheticId,
+      name: pendingTarget.name,
+      partnerId: targetId || undefined,
+      partnerEmail: targetEmail || undefined,
+      partnerLocation: pendingTarget.partnerLocation,
+      partnerRoleLabel:
+        role === "buyer"
+          ? `Factory · ${pendingTarget.partnerLocation || "Registered Partner"}`
+          : `Buyer · ${pendingTarget.partnerLocation || "Partner"}`,
+      subject: pendingTarget.subject || "Start a conversation",
+      time: "Now",
+      latestAt: "",
+      unread: false,
+      color: "mint",
+      messages: [],
+    };
+    return [synthetic, ...conversations];
+  }, [conversations, pendingTarget, role]);
+
+  const [selectedId, setSelectedId] = useState<string>(() => allConversations[0]?.id ?? "");
   const [message, setMessage] = useState("");
-  const [sentReplies, setSentReplies] = useState<Record<string, ChatMessage[]>>({});
-  const [readNames, setReadNames] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
+
+  useEffect(() => {
+    if (!pendingTarget) return;
+    const targetEmail = pendingTarget.partnerEmail?.trim().toLowerCase() || "";
+    const targetId = pendingTarget.partnerId?.trim() || "";
+    const targetName = pendingTarget.name.trim().toLowerCase();
+    const matched = allConversations.find(
+      (conv) =>
+        (targetEmail && conv.partnerEmail?.toLowerCase() === targetEmail) ||
+        (targetId && conv.partnerId === targetId) ||
+        conv.name.toLowerCase() === targetName,
+    );
+    if (matched) {
+      setSelectedId(matched.id);
+      onMarkRead?.(matched);
+      onClearPendingTarget?.();
+    }
+  }, [allConversations, onClearPendingTarget, onMarkRead, pendingTarget]);
 
   const activeConversation =
-    conversations.find((item) => item.name === selectedName) ?? conversations[0];
-  const activeReplies = activeConversation
-    ? [...activeConversation.messages, ...(sentReplies[activeConversation.name] ?? [])]
-    : [];
+    allConversations.find((item) => item.id === selectedId) ?? allConversations[0];
 
-  function selectConversation(name: string) {
-    setSelectedName(name);
-    setReadNames((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  const activeReplies = activeConversation?.messages ?? [];
+
+  function selectConversation(conversation: ChatConversation) {
+    setSelectedId(conversation.id);
+    setSendError("");
+    onMarkRead?.(conversation);
   }
 
-  function handleSendMessage(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = message.trim();
-    if (!trimmed || !activeConversation) return;
-    const timestamp = new Date().toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    const nextMsg: ChatMessage = {
-      id: `local-${Date.now()}`,
-      sender: "me",
-      text: trimmed,
-      time: timestamp,
-    };
-    setSentReplies((prev) => ({
-      ...prev,
-      [activeConversation.name]: [...(prev[activeConversation.name] ?? []), nextMsg],
-    }));
-    setMessage("");
+    if (!trimmed || !activeConversation || sending) return;
+    setSending(true);
+    setSendError("");
+    try {
+      await onSendMessage(activeConversation, trimmed);
+      setMessage("");
+      onMarkRead?.(activeConversation);
+    } catch (error) {
+      console.error("[Messages] Failed to send message:", error);
+      setSendError(error instanceof Error ? error.message : "Could not send message. Please try again.");
+    } finally {
+      setSending(false);
+    }
   }
 
   if (!activeConversation) {
@@ -3751,10 +4455,12 @@ function MessagesPage({
             : "Factory conversations and quotation updates will appear here."
         }
         action="Back to overview"
-        onAction={() => onContact("Overview")}
+        onAction={() => onNavigate("Overview")}
       />
     );
   }
+
+  const activeHasRealPartner = Boolean(activeConversation.partnerEmail || activeConversation.partnerId);
 
   return (
     <>
@@ -3767,26 +4473,24 @@ function MessagesPage({
             : "Keep every factory conversation and quotation thread in one place."
         }
       />
+      {messageFeedError && <p className="request-storage-notice" role="status">{messageFeedError}</p>}
       <div className="messages-layout workspace-panel">
         <div className="conversation-list">
-          {conversations.map((conversation) => {
-            const isSelected = conversation.name === activeConversation.name;
-            const isUnread = conversation.unread && !readNames.includes(conversation.name) && !isSelected;
-            const customReplies = sentReplies[conversation.name];
-            const previewText = customReplies?.length
-              ? `You: ${customReplies[customReplies.length - 1].text}`
-              : conversation.subject;
+          {allConversations.map((conversation) => {
+            const isSelected = conversation.id === activeConversation.id;
+            const readAt = readMessagesMap[conversation.id] || readMessagesMap[conversation.name] || "";
+            const isUnread = conversation.unread && !isSelected && (!readAt || Boolean(conversation.latestAt && conversation.latestAt > readAt));
             return (
               <button
                 type="button"
                 className={`conversation-preview ${isSelected ? "conversation-selected" : ""}`}
-                onClick={() => selectConversation(conversation.name)}
-                key={conversation.name}
+                onClick={() => selectConversation(conversation)}
+                key={conversation.id}
               >
                 <span className={`quote-avatar avatar-${conversation.color}`}>{initials(conversation.name)}</span>
                 <span>
                   <b>{conversation.name}</b>
-                  <small>{previewText}</small>
+                  <small>{conversation.subject}</small>
                 </span>
                 <span className="conversation-time">
                   {conversation.time}
@@ -3804,7 +4508,7 @@ function MessagesPage({
             <span>
               <b>{activeConversation.name}</b>
               <small>
-                <span className="online-dot" /> Online now · {activeConversation.partnerRoleLabel}
+                <span className="online-dot" /> {activeHasRealPartner ? "Connected" : "Sample thread"} · {activeConversation.partnerRoleLabel}
               </small>
             </span>
             <button
@@ -3819,35 +4523,48 @@ function MessagesPage({
           <div className="thread-date">
             {`TODAY, ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" }).toUpperCase()}`}
           </div>
-          {activeReplies.map((item) => (
-            <div
-              key={item.id}
-              className={`message-bubble ${item.sender === "me" ? "sent" : "received"}`}
-            >
-              {item.text}
-              <small>
-                {item.time}
-                {item.sender === "me" && (
-                  <>
-                    {" "}
-                    <Check size={11} />
-                  </>
-                )}
-              </small>
+          {activeReplies.length === 0 ? (
+            <div className="request-storage-notice" role="status">
+              No messages with {activeConversation.name} yet. Send a message below to start the conversation.
             </div>
-          ))}
-          <form className="message-composer" onSubmit={handleSendMessage}>
+          ) : (
+            activeReplies.map((item) => (
+              <div
+                key={item.id}
+                className={`message-bubble ${item.sender === "me" ? "sent" : "received"}`}
+              >
+                {item.text}
+                <small>
+                  {item.time}
+                  {item.sender === "me" && (
+                    <>
+                      {" "}
+                      <Check size={11} />
+                    </>
+                  )}
+                </small>
+              </div>
+            ))
+          )}
+          {sendError && <p className="field-error" role="alert">{sendError}</p>}
+          <form className="message-composer" onSubmit={(event) => void handleSendMessage(event)}>
             <input
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              placeholder={`Reply to ${activeConversation.name}...`}
+              placeholder={`Message ${activeConversation.name}...`}
+              disabled={sending}
             />
-            <button aria-label="Send message" type="submit">
+            <button aria-label="Send message" type="submit" disabled={sending || !message.trim()}>
               <Send size={16} />
             </button>
           </form>
         </div>
       </div>
+      {storedMessages.length > 0 && !activeHasRealPartner && (
+        <p className="factory-directory-notice" role="status">
+          Tip: Select a registered {role === "buyer" ? "factory" : "buyer"} in the list to sync messages directly to their dashboard.
+        </p>
+      )}
     </>
   );
 }
@@ -4487,6 +5204,12 @@ export function DashboardWorkspace({
   const [notificationsRead, setNotificationsRead] = useState(false);
   const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const notificationPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [dialog, setDialog] = useState("");
   const [selectedFactory, setSelectedFactory] = useState<FactoryCard | null>(null);
   const [selectedOpportunity, setSelectedOpportunity] = useState<FactoryOpportunity | null>(null);
@@ -4506,6 +5229,11 @@ export function DashboardWorkspace({
   const [requestStorageError, setRequestStorageError] = useState("");
   const [factoryRequests, setFactoryRequests] = useState<FactoryOpportunity[]>([]);
   const [factoryRequestFeedError, setFactoryRequestFeedError] = useState("");
+  const [buyerPartners, setBuyerPartners] = useState<BuyerPartner[]>(() => role === "factory" ? getLocalBuyerPartners() : []);
+  const [messageState, setMessageState] = useState<{ ownerKey: string; messages: StoredChatMessage[] }>({ ownerKey: "", messages: [] });
+  const [messageFeedError, setMessageFeedError] = useState("");
+  const [readMessagesMap, setReadMessagesMap] = useState<Record<string, string>>(() => loadMessageReadMap(role, userEmail));
+  const [pendingChatTarget, setPendingChatTarget] = useState<ChatPartnerTarget | null>(null);
 
   const factoryAccount = role === "factory" && userEmail ? findAccount(userEmail) : undefined;
   const displayName = role === "buyer" ? buyerProfile?.fullName || fullName : factoryProfile?.fullName || fullName;
@@ -4546,10 +5274,342 @@ export function DashboardWorkspace({
       document.removeEventListener("keydown", handleEscape);
     };
   }, [notificationOpen]);
-  const storedQuotes = quoteState.ownerKey === quoteOwnerKey ? quoteState.quotes : [];
-  const storedOrders = orderState.ownerKey === quoteOwnerKey ? orderState.orders : [];
-  const visibleRequests = [...productionRequests, ...requestRows];
-  const enrichedRequests = visibleRequests.map((row) => enrichBuyerRequestRow(row, storedQuotes, storedOrders));
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setNotificationOpen(false);
+        setSearchOpen(true);
+        requestAnimationFrame(() => {
+          if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+            searchInputRef.current.focus();
+            searchInputRef.current.select();
+          } else {
+            mobileSearchInputRef.current?.focus();
+            mobileSearchInputRef.current?.select();
+          }
+        });
+      }
+    }
+
+    document.addEventListener("keydown", handleShortcut);
+    return () => document.removeEventListener("keydown", handleShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+
+    function handleOutsideSearch(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (searchContainerRef.current?.contains(target)) return;
+      setSearchOpen(false);
+    }
+
+    function handleSearchEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSearchOpen(false);
+        searchInputRef.current?.blur();
+        mobileSearchInputRef.current?.blur();
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideSearch);
+    document.addEventListener("touchstart", handleOutsideSearch);
+    document.addEventListener("keydown", handleSearchEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideSearch);
+      document.removeEventListener("touchstart", handleOutsideSearch);
+      document.removeEventListener("keydown", handleSearchEscape);
+    };
+  }, [searchOpen]);
+
+  const storedQuotes = useMemo(
+    () => (quoteState.ownerKey === quoteOwnerKey ? quoteState.quotes : []),
+    [quoteState, quoteOwnerKey],
+  );
+  const storedOrders = useMemo(
+    () => (orderState.ownerKey === quoteOwnerKey ? orderState.orders : []),
+    [orderState, quoteOwnerKey],
+  );
+  const storedMessages = useMemo(
+    () => (messageState.ownerKey === quoteOwnerKey ? messageState.messages : []),
+    [messageState, quoteOwnerKey],
+  );
+  const enrichedRequests = useMemo(
+    () => [...productionRequests, ...requestRows].map((row) => enrichBuyerRequestRow(row, storedQuotes, storedOrders)),
+    [productionRequests, storedQuotes, storedOrders],
+  );
+  const conversations = useMemo(
+    () => buildRoleConversations(role, factoryRequests, storedQuotes, storedOrders, factories, buyerPartners, storedMessages, readMessagesMap),
+    [role, factoryRequests, storedQuotes, storedOrders, factories, buyerPartners, storedMessages, readMessagesMap],
+  );
+  const unreadMessagesCount = useMemo(
+    () => conversations.filter((conv) => conv.unread).length,
+    [conversations],
+  );
+
+  const searchResults = useMemo<WorkspaceSearchResult[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const results: WorkspaceSearchResult[] = [];
+
+    const openPage = (label: string) => {
+      setActivePage(label);
+      setMobileOpen(false);
+    };
+
+    if (!q) {
+      return nav
+        .filter((item) => item.label !== activePage)
+        .slice(0, 6)
+        .map((item) => ({
+          id: `quick-${item.label}`,
+          title: item.label,
+          subtitle: role === "buyer" ? "Buyer workspace section" : "Factory workspace section",
+          category: "Page",
+          onSelect: () => openPage(item.label),
+        }));
+    }
+
+    for (const item of nav) {
+      const keywords = WORKSPACE_SEARCH_PAGE_KEYWORDS[item.label] || "";
+      if (`${item.label} ${keywords}`.toLowerCase().includes(q)) {
+        results.push({
+          id: `page-${item.label}`,
+          title: item.label,
+          subtitle: role === "buyer" ? "Go to buyer workspace section" : "Go to factory workspace section",
+          category: "Page",
+          onSelect: () => openPage(item.label),
+        });
+      }
+    }
+
+    if (role === "buyer") {
+      for (const factory of factories) {
+        const text = `${factory.name} ${factory.city} ${factory.country} ${factory.email} ${factory.processes.join(" ")} ${factory.products.join(" ")}`.toLowerCase();
+        if (text.includes(q)) {
+          const location = [factory.city, factory.country].filter(Boolean).join(", ") || "Location not provided";
+          const details = factory.products.slice(0, 2).join(", ") || factory.processes.slice(0, 2).join(", ") || "Registered factory";
+          results.push({
+            id: `fac-${factory.id}`,
+            title: factory.name,
+            subtitle: `${location} · ${details}`,
+            category: saved.includes(factory.id) ? "Saved" : "Factory",
+            onSelect: () => {
+              setSelectedFactory(factory);
+              setDialog("Factory profile");
+              setQuotePrice("");
+              setQuoteLeadTime("");
+              setQuoteTerms("");
+              setQuoteError("");
+              setLogoutConfirmed(false);
+            },
+          });
+        }
+      }
+
+      for (const req of enrichedRequests) {
+        const text = `${req.id} ${req.product} ${req.status} ${req.category || ""} ${req.fabric || ""} ${req.quantity}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `breq-${req.id}`,
+            title: req.product,
+            subtitle: `${req.id} · ${req.quantity} · ${req.status}`,
+            category: "Request",
+            onSelect: () => openPage("My Requests"),
+          });
+        }
+      }
+
+      const buyerQuotes = [...storedQuotes.map((quote) => toBuyerQuoteView(quote, storedOrders)), ...quotationRows];
+      for (const quote of buyerQuotes) {
+        const text = `${quote.id} ${quote.factory} ${quote.product} ${quote.location} ${quote.price} ${quote.status}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `bqt-${quote.id}`,
+            title: `${quote.product} — ${quote.factory}`,
+            subtitle: `${quote.price} · ${quote.delivery} · ${quote.status}`,
+            category: "Quotation",
+            onSelect: () => openPage("Received Quotations"),
+          });
+        }
+      }
+
+      const buyerOrderRecords = [
+        ...storedOrders.map((order) => ({
+          id: order.id,
+          company: order.factoryName,
+          product: order.product,
+          quantity: order.quantity,
+          status: order.status === "PENDING_FACTORY_CONFIRMATION"
+            ? "Awaiting factory confirmation"
+            : order.status === "CONFIRMED" ? "Confirmed" : "Cancelled",
+          requestId: order.requestId,
+        })),
+        ...orderRows.map((row) => ({
+          id: row.id,
+          company: ({
+            "ORD-2804": "Evergreen Apparel Ltd.",
+            "ORD-2798": "Meridian Garments",
+            "ORD-2786": "Thread & Loom Works",
+            "ORD-2764": "Evergreen Apparel Ltd.",
+          }[row.id] || "Factory"),
+          product: row.product,
+          quantity: row.quantity,
+          status: row.status,
+          requestId: "",
+        })),
+      ];
+      for (const order of buyerOrderRecords) {
+        const text = `${order.id} ${order.product} ${order.company} ${order.status} ${order.requestId}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `bord-${order.id}`,
+            title: `${order.id}: ${order.product}`,
+            subtitle: `${order.company} · ${order.quantity} · ${order.status}`,
+            category: "Order",
+            onSelect: () => openPage("My Orders"),
+          });
+        }
+      }
+    } else {
+      const seenRequestIds = new Set<string>();
+      for (const req of [...factoryRequests, ...buyerRequests]) {
+        if (seenRequestIds.has(req.id)) continue;
+        seenRequestIds.add(req.id);
+        const text = `${req.id} ${req.product} ${req.buyer} ${req.location} ${req.category || ""} ${req.fabric || ""} ${(req.processes || []).join(" ")}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `freq-${req.id}`,
+            title: req.product,
+            subtitle: `${req.id} · ${req.buyer} · ${req.quantity}`,
+            category: "Buyer Request",
+            onSelect: () => setSelectedOpportunity(req),
+          });
+        }
+      }
+
+      const factoryQuotes = [
+        ...storedQuotes.map((quote) => ({
+          id: quote.id,
+          buyer: quote.buyerName || quote.buyerEmail || "Buyer",
+          product: quote.product,
+          price: `${quote.currency} ${quote.pricePerUnit.toFixed(2)} / unit`,
+          delivery: quote.leadTime,
+          requestId: quote.requestId,
+        })),
+        ...quotationsFactory.map((quote, index) => ({
+          id: `demo-fq-${index}`,
+          buyer: quote.buyer,
+          product: quote.product,
+          price: quote.price,
+          delivery: quote.delivery,
+          requestId: "",
+        })),
+      ];
+      for (const quote of factoryQuotes) {
+        const text = `${quote.id} ${quote.buyer} ${quote.product} ${quote.price} ${quote.requestId}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `fqt-${quote.id}`,
+            title: `${quote.product} — ${quote.buyer}`,
+            subtitle: `${quote.price} · ${quote.delivery}`,
+            category: "Quotation",
+            onSelect: () => openPage("My Quotations"),
+          });
+        }
+      }
+
+      const factoryOrderRecords = [
+        ...storedOrders.map((order) => ({
+          id: order.id,
+          buyer: order.buyerName,
+          product: order.product,
+          quantity: order.quantity,
+          status: order.status === "PENDING_FACTORY_CONFIRMATION"
+            ? "Awaiting factory confirmation"
+            : order.status === "CONFIRMED" ? "Confirmed" : "Cancelled",
+          requestId: order.requestId,
+        })),
+        ...orderRows.map((row) => ({
+          id: row.id,
+          buyer: row.buyer,
+          product: row.product,
+          quantity: row.quantity,
+          status: row.status,
+          requestId: "",
+        })),
+      ];
+      for (const order of factoryOrderRecords) {
+        const text = `${order.id} ${order.product} ${order.buyer} ${order.status} ${order.requestId}`.toLowerCase();
+        if (text.includes(q)) {
+          results.push({
+            id: `ford-${order.id}`,
+            title: `${order.id}: ${order.product}`,
+            subtitle: `${order.buyer} · ${order.quantity} · ${order.status}`,
+            category: "Order",
+            onSelect: () => openPage("Received Orders"),
+          });
+        }
+      }
+    }
+
+    for (const conv of conversations) {
+      if (`${conv.name} ${conv.subject} ${conv.partnerRoleLabel}`.toLowerCase().includes(q)) {
+        results.push({
+          id: `msg-${conv.id}`,
+          title: conv.name,
+          subtitle: conv.subject,
+          category: "Message",
+          onSelect: () => {
+            setPendingChatTarget({
+              id: conv.id,
+              name: conv.name,
+              partnerId: conv.partnerId,
+              partnerEmail: conv.partnerEmail,
+              partnerLocation: conv.partnerLocation,
+              subject: conv.subject,
+            });
+            openPage("Messages");
+          },
+        });
+      }
+    }
+
+    return results.slice(0, 8);
+  }, [activePage, conversations, enrichedRequests, factories, factoryRequests, nav, role, saved, searchQuery, storedOrders, storedQuotes]);
+
+  function selectSearchResult(result: WorkspaceSearchResult) {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setActiveSearchIndex(0);
+    result.onSelect();
+  }
+
+  function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!searchOpen) setSearchOpen(true);
+      if (searchResults.length > 0) {
+        setActiveSearchIndex((current) => (current + 1) % searchResults.length);
+      }
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!searchOpen) setSearchOpen(true);
+      if (searchResults.length > 0) {
+        setActiveSearchIndex((current) => (current - 1 + searchResults.length) % searchResults.length);
+      }
+      return;
+    }
+    if (event.key === "Enter" && searchResults.length > 0) {
+      event.preventDefault();
+      const target = searchResults[Math.min(activeSearchIndex, searchResults.length - 1)];
+      if (target) selectSearchResult(target);
+    }
+  }
 
   useEffect(() => {
     if (role !== "buyer" || !userId || !userEmail || typeof indexedDB === "undefined") return;
@@ -4857,6 +5917,174 @@ export function DashboardWorkspace({
     };
   }, [role, userId, userEmail, quoteOwnerKey]);
 
+  useEffect(() => {
+    if (role !== "factory") return;
+    let active = true;
+    const localBuyers = getLocalBuyerPartners();
+    setBuyerPartners(localBuyers);
+
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!active || !firebaseUser) return;
+      getDocs(collection(db, "buyers"))
+        .then((snapshot) => {
+          if (!active) return;
+          const remoteBuyers = snapshot.docs
+            .map((buyerDoc) => toBuyerPartner(buyerDoc.data(), buyerDoc.id))
+            .filter((buyer): buyer is BuyerPartner => buyer !== null);
+          setBuyerPartners(mergeBuyerPartners(remoteBuyers, localBuyers));
+        })
+        .catch((error: unknown) => {
+          console.warn("[Buyer directory] Could not load Firestore buyers:", error);
+        });
+    });
+
+    return () => {
+      active = false;
+      unsubscribeAuth();
+    };
+  }, [role]);
+
+  useEffect(() => {
+    if (!userId && !userEmail) return;
+    let active = true;
+    let stopRemoteById = () => { };
+    let stopRemoteByEmail = () => { };
+    const cleanEmail = userEmail?.trim().toLowerCase() || "";
+
+    const reloadLocalMessages = () => {
+      if (typeof indexedDB === "undefined") {
+        if (active) setMessageFeedError("This browser does not support local message storage.");
+        return;
+      }
+      const candidateIds = [userId || "", auth.currentUser?.uid || ""].filter(Boolean);
+      void loadStoredMessages(role, candidateIds, cleanEmail)
+        .then((messages) => {
+          if (active) {
+            setMessageState((current) => ({
+              ownerKey: quoteOwnerKey,
+              messages: mergeStoredMessages(current.ownerKey === quoteOwnerKey ? current.messages : [], messages),
+            }));
+            setMessageFeedError("");
+          }
+        })
+        .catch((error: unknown) => {
+          console.error("[Messages] Failed to load browser-saved messages:", error);
+          if (active) setMessageFeedError("Saved messages could not be loaded from this browser.");
+        });
+    };
+
+    reloadLocalMessages();
+    if (cleanEmail) {
+      void ensureFirebaseAccountSession(cleanEmail);
+    }
+    const onLocalMessageUpdate = () => reloadLocalMessages();
+    window.addEventListener("garmentconnect:messages-updated", onLocalMessageUpdate);
+    const channel = typeof BroadcastChannel !== "undefined"
+      ? new BroadcastChannel("garmentconnect-messages")
+      : null;
+    if (channel) channel.onmessage = onLocalMessageUpdate;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      stopRemoteById();
+      stopRemoteByEmail();
+      stopRemoteById = () => { };
+      stopRemoteByEmail = () => { };
+      if (!active || !firebaseUser) return;
+      if (cleanEmail && firebaseUser.email?.toLowerCase() !== cleanEmail) return;
+
+      const idField = role === "buyer" ? "buyerId" : "factoryId";
+      const emailField = role === "buyer" ? "buyerEmail" : "factoryEmail";
+
+      const handleSnapshot = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
+        if (!active) return;
+        const remoteMessages = snapshot.docs
+          .map((messageDoc) => toStoredChatMessage(messageDoc.data(), messageDoc.id))
+          .filter((msg): msg is StoredChatMessage => msg !== null);
+        setMessageState((current) => ({
+          ownerKey: quoteOwnerKey,
+          messages: mergeStoredMessages(current.ownerKey === quoteOwnerKey ? current.messages : [], remoteMessages),
+        }));
+        setMessageFeedError("");
+      };
+
+      stopRemoteById = onSnapshot(
+        query(collection(db, "messages"), where(idField, "==", firebaseUser.uid)),
+        handleSnapshot,
+        (error) => {
+          console.error("[Messages] Failed to load online messages by ID:", error);
+          if (active) setMessageFeedError("Online messages could not be loaded. Showing messages saved in this browser.");
+        },
+      );
+
+      if (cleanEmail) {
+        stopRemoteByEmail = onSnapshot(
+          query(collection(db, "messages"), where(emailField, "==", cleanEmail)),
+          handleSnapshot,
+          (error) => {
+            console.warn("[Messages] Could not load online messages by email:", error);
+          },
+        );
+      }
+
+      // Retry syncing any unsynced local messages sent by this user
+      if (typeof indexedDB !== "undefined") {
+        void loadStoredMessages(role, [userId || "", firebaseUser.uid].filter(Boolean), cleanEmail)
+          .then(async (localMsgs) => {
+            const unsynced = localMsgs.filter(
+              (msg) =>
+                !msg.isOnline &&
+                msg.senderRole === role &&
+                !msg.conversationKey.startsWith("demo:") &&
+                (msg.buyerId || msg.buyerEmail) &&
+                (msg.factoryId || msg.factoryEmail),
+            );
+            for (const msg of unsynced) {
+              if (!active) return;
+              try {
+                const remotePayload = {
+                  ...msg,
+                  ...(role === "buyer" ? { buyerId: firebaseUser.uid } : { factoryId: firebaseUser.uid }),
+                  senderId: firebaseUser.uid,
+                };
+                delete remotePayload.isOnline;
+                await setDoc(doc(db, "messages", msg.id), remotePayload);
+                await setDoc(
+                  doc(db, "conversations", msg.conversationKey),
+                  {
+                    id: msg.conversationKey,
+                    buyerId: remotePayload.buyerId,
+                    buyerEmail: remotePayload.buyerEmail,
+                    buyerName: remotePayload.buyerName,
+                    factoryId: remotePayload.factoryId,
+                    factoryEmail: remotePayload.factoryEmail,
+                    factoryName: remotePayload.factoryName,
+                    lastMessage: remotePayload.text,
+                    updatedAt: remotePayload.createdAt,
+                  },
+                  { merge: true },
+                );
+                const syncedMsg: StoredChatMessage = { ...remotePayload, isOnline: true };
+                await saveStoredMessage(syncedMsg);
+                notifyMessagesUpdated();
+              } catch (syncError) {
+                console.warn("[Messages] Could not sync pending local message:", syncError);
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    });
+
+    return () => {
+      active = false;
+      window.removeEventListener("garmentconnect:messages-updated", onLocalMessageUpdate);
+      channel?.close();
+      unsubscribeAuth();
+      stopRemoteById();
+      stopRemoteByEmail();
+    };
+  }, [role, userId, userEmail, quoteOwnerKey]);
+
   function openDialog(title: string) {
     setSelectedFactory(null);
     if (!title.startsWith("Send quotation for ")) setQuotingOpportunity(null);
@@ -4906,8 +6134,9 @@ export function DashboardWorkspace({
     }
     if (dialog.startsWith("Send quotation for ")) {
       const pricePerUnit = Number(quotePrice);
-      if (!Number.isFinite(pricePerUnit) || pricePerUnit <= 0 || !quoteLeadTime.trim()) {
-        setQuoteError("Enter a valid unit price greater than zero and an estimated lead time.");
+      const formattedLeadTime = formatGarmentDate(quoteLeadTime, "");
+      if (!Number.isFinite(pricePerUnit) || pricePerUnit <= 0 || !quoteLeadTime.trim() || !formattedLeadTime) {
+        setQuoteError("Enter a valid unit price greater than zero and select an estimated lead time date.");
         return;
       }
       if (!quotingOpportunity || (!quotingOpportunity.buyerId && !quotingOpportunity.buyerEmail)) {
@@ -4959,7 +6188,7 @@ export function DashboardWorkspace({
         quantity: quotingOpportunity.quantity,
         pricePerUnit,
         currency: "USD",
-        leadTime: quoteLeadTime.trim(),
+        leadTime: formattedLeadTime,
         terms: quoteTerms.trim(),
         status: "PENDING",
         createdAt: new Date().toISOString(),
@@ -5253,6 +6482,7 @@ export function DashboardWorkspace({
     setProductionRequests([]);
     setQuoteState({ ownerKey: quoteOwnerKey, quotes: [] });
     setOrderState({ ownerKey: quoteOwnerKey, orders: [] });
+    setMessageState({ ownerKey: quoteOwnerKey, messages: [] });
     return message;
   }
 
@@ -5263,7 +6493,173 @@ export function DashboardWorkspace({
     const message = await onResetFactoryAccount();
     setQuoteState({ ownerKey: quoteOwnerKey, quotes: [] });
     setOrderState({ ownerKey: quoteOwnerKey, orders: [] });
+    setMessageState({ ownerKey: quoteOwnerKey, messages: [] });
     return message;
+  }
+
+  function markConversationRead(conversation: ChatConversation) {
+    const readTimestamp = conversation.latestAt || new Date().toISOString();
+    setReadMessagesMap((current) => {
+      const existing = current[conversation.id];
+      if (existing && existing >= readTimestamp) return current;
+      const next = {
+        ...current,
+        [conversation.id]: readTimestamp,
+        [conversation.name]: readTimestamp,
+      };
+      persistMessageReadMap(next, role, userEmail);
+      return next;
+    });
+  }
+
+  function openDirectMessage(target: ChatPartnerTarget) {
+    setPendingChatTarget(target);
+    setSelectedFactory(null);
+    setSelectedOpportunity(null);
+    setDialog("");
+    setActivePage("Messages");
+    setMobileOpen(false);
+  }
+
+  function openMessageForFactory(factory: FactoryCard) {
+    const location = [factory.city, factory.country].filter(Boolean).join(", ");
+    openDirectMessage({
+      name: factory.name,
+      partnerId: factory.uid,
+      partnerEmail: factory.email,
+      partnerLocation: location,
+    });
+  }
+
+  async function sendWorkspaceMessage(conversation: ChatConversation, text: string): Promise<void> {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    const cleanEmail = userEmail?.trim().toLowerCase() || "";
+    const myAccount = cleanEmail ? findAccount(cleanEmail) : undefined;
+    const now = new Date().toISOString();
+
+    let firebaseUser: Awaited<ReturnType<typeof waitForFirebaseUser>> = null;
+    if (cleanEmail) {
+      try {
+        firebaseUser = await ensureFirebaseAccountSession(cleanEmail);
+      } catch (error) {
+        console.warn("[Messages] Could not restore Firebase session before sending:", error);
+      }
+    }
+    const matchingFirebaseUser =
+      firebaseUser && (!cleanEmail || firebaseUser.email?.toLowerCase() === cleanEmail)
+        ? firebaseUser
+        : null;
+    const myId = matchingFirebaseUser?.uid || userId || cleanEmail;
+
+    let buyerId = "";
+    let buyerEmail = "";
+    let buyerName = "";
+    let factoryId = "";
+    let factoryEmail = "";
+    let factoryName = "";
+    let factoryLocation = "";
+
+    if (role === "buyer") {
+      buyerId = myId;
+      buyerEmail = cleanEmail;
+      buyerName = buyerProfile?.companyName?.trim() || myAccount?.companyName?.trim() || buyerProfile?.fullName || fullName;
+
+      const matchedFactory = factories.find(
+        (factory) =>
+          (conversation.partnerEmail && factory.email === conversation.partnerEmail.toLowerCase()) ||
+          (conversation.partnerId && factory.uid === conversation.partnerId) ||
+          factory.name.toLowerCase() === conversation.name.toLowerCase(),
+      );
+      factoryId = conversation.partnerId || matchedFactory?.uid || "";
+      factoryEmail = (conversation.partnerEmail || matchedFactory?.email || "").trim().toLowerCase();
+      factoryName = conversation.name || matchedFactory?.name || factoryEmail || "Factory";
+      factoryLocation =
+        conversation.partnerLocation ||
+        [matchedFactory?.city, matchedFactory?.country].filter(Boolean).join(", ");
+    } else {
+      factoryId = myId;
+      factoryEmail = cleanEmail;
+      factoryName = factoryProfile?.companyName?.trim() || myAccount?.companyName?.trim() || factoryProfile?.fullName || fullName;
+      factoryLocation = [factoryProfile?.city || myAccount?.city, factoryProfile?.country || myAccount?.country]
+        .filter(Boolean)
+        .join(", ");
+
+      const matchedBuyer = buyerPartners.find(
+        (buyer) =>
+          (conversation.partnerEmail && buyer.email === conversation.partnerEmail.toLowerCase()) ||
+          (conversation.partnerId && buyer.uid === conversation.partnerId) ||
+          buyer.name.toLowerCase() === conversation.name.toLowerCase(),
+      );
+      buyerId = conversation.partnerId || matchedBuyer?.uid || "";
+      buyerEmail = (conversation.partnerEmail || matchedBuyer?.email || "").trim().toLowerCase();
+      buyerName = conversation.name || matchedBuyer?.name || buyerEmail || "Garment buyer";
+    }
+
+    const isDemoThread = Boolean(conversation.isDemo && !buyerEmail && !factoryEmail) ||
+      (role === "buyer" ? !factoryEmail && !factoryId : !buyerEmail && !buyerId);
+
+    const conversationKey = isDemoThread
+      ? conversation.id
+      : buildConversationKey(buyerEmail, buyerId, factoryEmail, factoryId, conversation.name);
+
+    const chatMessage: StoredChatMessage = {
+      id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      conversationKey,
+      buyerId,
+      buyerEmail,
+      buyerName,
+      factoryId,
+      factoryEmail,
+      factoryName,
+      factoryLocation,
+      senderRole: role,
+      senderId: myId,
+      senderEmail: cleanEmail,
+      senderName: role === "buyer" ? buyerName : factoryName,
+      text: cleanText,
+      createdAt: now,
+      isOnline: false,
+    };
+
+    await saveStoredMessage(chatMessage);
+    setMessageState((current) => ({
+      ownerKey: quoteOwnerKey,
+      messages: mergeStoredMessages(current.ownerKey === quoteOwnerKey ? current.messages : [], [chatMessage]),
+    }));
+    notifyMessagesUpdated();
+
+    if (!isDemoThread && matchingFirebaseUser) {
+      const remoteMessage = { ...chatMessage };
+      delete remoteMessage.isOnline;
+      try {
+        await setDoc(doc(db, "messages", chatMessage.id), remoteMessage);
+        await setDoc(
+          doc(db, "conversations", conversationKey),
+          {
+            id: conversationKey,
+            buyerId,
+            buyerEmail,
+            buyerName,
+            factoryId,
+            factoryEmail,
+            factoryName,
+            lastMessage: cleanText,
+            updatedAt: now,
+          },
+          { merge: true },
+        );
+        const onlineMessage: StoredChatMessage = { ...chatMessage, isOnline: true };
+        await saveStoredMessage(onlineMessage);
+        setMessageState((current) => ({
+          ownerKey: quoteOwnerKey,
+          messages: mergeStoredMessages(current.ownerKey === quoteOwnerKey ? current.messages : [], [onlineMessage]),
+        }));
+        notifyMessagesUpdated();
+      } catch (error) {
+        console.warn("[Messages] Could not sync message to Firestore, kept locally:", error);
+      }
+    }
   }
 
   async function addProductionRequest(request: BuyerRequestRow): Promise<RequestSubmissionResult> {
@@ -5316,7 +6712,7 @@ export function DashboardWorkspace({
   function pageContent() {
     if (activePage === "Overview") {
       return role === "buyer"
-        ? <BuyerOverview onNavigate={navigate} saved={saved} onToggleSave={toggleSave} onContact={openDialog} onViewFactory={openFactoryProfile} firstName={firstName} requests={enrichedRequests} quotes={storedQuotes} orders={storedOrders} factories={factories} factoriesLoading={factoriesLoading} factoryDirectoryError={factoryDirectoryError} />
+        ? <BuyerOverview onNavigate={navigate} saved={saved} onToggleSave={toggleSave} onViewFactory={openFactoryProfile} onMessageFactory={openMessageForFactory} firstName={firstName} requests={enrichedRequests} quotes={storedQuotes} orders={storedOrders} factories={factories} factoriesLoading={factoriesLoading} factoryDirectoryError={factoryDirectoryError} />
         : <FactoryOverview onNavigate={navigate} onViewOpportunity={openOpportunityDetails} onQuoteOpportunity={openOpportunityQuote} onConfirmOrder={confirmFactoryOrder} firstName={firstName} factoryProfile={factoryProfile} requests={factoryRequests} quotes={storedQuotes} orders={storedOrders} requestFeedError={factoryRequestFeedError} />;
     }
     if (role === "buyer") {
@@ -5331,6 +6727,7 @@ export function DashboardWorkspace({
           onToggleSave={toggleSave}
           factories={factories}
           onViewFactory={openFactoryProfile}
+          onMessagePartner={openDirectMessage}
           requests={enrichedRequests}
           quotes={storedQuotes}
           quoteFeedError={quoteFeedError}
@@ -5345,6 +6742,14 @@ export function DashboardWorkspace({
           onChangeBuyerTheme={onChangeBuyerTheme}
           onResetBuyerAccount={handleResetBuyerWorkspace}
           onDeleteBuyerAccount={onDeleteBuyerAccount}
+          conversations={conversations}
+          storedMessages={storedMessages}
+          messageFeedError={messageFeedError}
+          onSendMessage={sendWorkspaceMessage}
+          pendingChatTarget={pendingChatTarget}
+          onClearPendingChatTarget={() => setPendingChatTarget(null)}
+          readMessagesMap={readMessagesMap}
+          onMarkConversationRead={markConversationRead}
         />
       );
     }
@@ -5355,6 +6760,7 @@ export function DashboardWorkspace({
         onNavigate={navigate}
         onViewOpportunity={openOpportunityDetails}
         onQuoteOpportunity={openOpportunityQuote}
+        onMessagePartner={openDirectMessage}
         quotes={storedQuotes}
         quoteFeedError={quoteFeedError}
         orders={storedOrders}
@@ -5368,6 +6774,14 @@ export function DashboardWorkspace({
         onDeleteFactoryAccount={onDeleteFactoryAccount}
         requests={factoryRequests}
         requestFeedError={factoryRequestFeedError}
+        conversations={conversations}
+        storedMessages={storedMessages}
+        messageFeedError={messageFeedError}
+        onSendMessage={sendWorkspaceMessage}
+        pendingChatTarget={pendingChatTarget}
+        onClearPendingChatTarget={() => setPendingChatTarget(null)}
+        readMessagesMap={readMessagesMap}
+        onMarkConversationRead={markConversationRead}
       />
     );
   }
@@ -5383,7 +6797,7 @@ export function DashboardWorkspace({
           {nav.map(({ label, icon: Icon }) => (
             <button key={label} title={label} aria-label={label} className={`sidebar-link ${activePage === label ? "sidebar-link-active" : ""}`} onClick={() => navigate(label)}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
-              {label === "Messages" && <i className="sidebar-count">2</i>}
+              {label === "Messages" && unreadMessagesCount > 0 && <i className="sidebar-count">{unreadMessagesCount}</i>}
               {label === "Buyer Requests" && role === "factory" && factoryRequests.length > 0 && <i className="sidebar-count">{factoryRequests.length}</i>}
               {label === "Received Orders" && role === "factory" && storedOrders.filter((order) => order.status === "PENDING_FACTORY_CONFIRMATION").length > 0 && (
                 <i className="sidebar-count">{storedOrders.filter((order) => order.status === "PENDING_FACTORY_CONFIRMATION").length}</i>
@@ -5417,14 +6831,135 @@ export function DashboardWorkspace({
           <button className="mobile-menu" aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
           <div className="breadcrumbs"><span>{role === "buyer" ? "Buyer" : "Factory"}</span><span>/</span><strong>{activePage}</strong></div>
           <div className="topbar-actions">
-            <label className="top-search"><Search size={15} /><input placeholder="Search anything..." /><kbd>⌘ K</kbd></label>
+            <div ref={searchContainerRef} className={`top-search-wrap ${searchOpen ? "top-search-open" : ""}`}>
+              <label
+                className="top-search"
+                onClick={() => {
+                  setNotificationOpen(false);
+                  setSearchOpen(true);
+                  if (searchInputRef.current && searchInputRef.current.offsetParent === null) {
+                    requestAnimationFrame(() => mobileSearchInputRef.current?.focus());
+                  }
+                }}
+              >
+                <Search size={15} />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  value={searchQuery}
+                  placeholder={role === "buyer" ? "Search factories, requests, orders..." : "Search requests, orders, quotes..."}
+                  aria-label="Search dashboard"
+                  aria-expanded={searchOpen}
+                  aria-controls="workspace-search-results"
+                  onFocus={() => {
+                    setNotificationOpen(false);
+                    setSearchOpen(true);
+                  }}
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value);
+                    setActiveSearchIndex(0);
+                    if (!searchOpen) setSearchOpen(true);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    className="top-search-clear"
+                    aria-label="Clear search"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setSearchQuery("");
+                      setActiveSearchIndex(0);
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                ) : (
+                  <kbd>⌘ K</kbd>
+                )}
+              </label>
+              {searchOpen && (
+                <div
+                  id="workspace-search-results"
+                  className="top-search-popover"
+                  role="listbox"
+                  aria-label="Search results"
+                >
+                  <div className="top-search-mobile-bar">
+                    <Search size={14} />
+                    <input
+                      ref={mobileSearchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      placeholder={role === "buyer" ? "Search factories, requests, orders..." : "Search requests, orders, quotes..."}
+                      aria-label="Search dashboard"
+                      onChange={(event) => {
+                        setSearchQuery(event.target.value);
+                        setActiveSearchIndex(0);
+                      }}
+                      onKeyDown={handleSearchKeyDown}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className="top-search-clear"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setActiveSearchIndex(0);
+                          mobileSearchInputRef.current?.focus();
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="top-search-popover-head">
+                    <span>{searchQuery.trim() ? `Results for "${searchQuery.trim()}"` : "Quick navigation"}</span>
+                    <small>{searchResults.length} {searchResults.length === 1 ? "match" : "matches"}</small>
+                  </div>
+                  {searchResults.length > 0 ? (
+                    <div className="top-search-results-list">
+                      {searchResults.map((result, index) => (
+                        <button
+                          key={result.id}
+                          type="button"
+                          role="option"
+                          aria-selected={index === activeSearchIndex}
+                          className={`top-search-result ${index === activeSearchIndex ? "top-search-result-active" : ""}`}
+                          onMouseEnter={() => setActiveSearchIndex(index)}
+                          onClick={() => selectSearchResult(result)}
+                        >
+                          <div className="top-search-result-text">
+                            <strong>{result.title}</strong>
+                            <small>{result.subtitle}</small>
+                          </div>
+                          <span className="top-search-result-tag">{result.category}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="top-search-empty">
+                      No matching records found for &ldquo;{searchQuery.trim()}&rdquo;.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <button
               ref={notificationButtonRef}
               type="button"
               className={`topbar-icon ${notificationOpen ? "topbar-icon-active" : ""}`}
               aria-label={unreadNotificationCount > 0 ? `Notifications (${unreadNotificationCount} unread)` : "Notifications"}
               aria-expanded={notificationOpen}
-              onClick={() => setNotificationOpen((current) => !current)}
+              onClick={() => {
+                setSearchOpen(false);
+                setNotificationOpen((current) => !current);
+              }}
             >
               <Bell size={18} />
               {unreadNotificationCount > 0 && (
@@ -5531,6 +7066,20 @@ export function DashboardWorkspace({
             </div>
             <div className="modal-actions">
               <button className="cancel-button" onClick={() => setSelectedOpportunity(null)}>Close</button>
+              {(selectedOpportunity.buyerEmail || selectedOpportunity.buyerId) && (
+                <button
+                  className="cancel-button"
+                  onClick={() => openDirectMessage({
+                    name: selectedOpportunity.buyer,
+                    partnerId: selectedOpportunity.buyerId,
+                    partnerEmail: selectedOpportunity.buyerEmail,
+                    partnerLocation: selectedOpportunity.location,
+                    subject: `RFQ · ${selectedOpportunity.product}`,
+                  })}
+                >
+                  <MessageSquare size={14} /> Message buyer
+                </button>
+              )}
               <button className="workspace-primary-button" onClick={() => openOpportunityQuote(selectedOpportunity)}>Prepare quotation <ArrowRight size={14} /></button>
             </div>
           </section>
@@ -5567,9 +7116,17 @@ export function DashboardWorkspace({
                         : "This frontend demo records your selection locally. No information is sent to a server."}
               </p>
             )}
-            {dialog.startsWith("Send quotation for ") && <div className="request-form-grid modal-quote-fields"><label className="workspace-field"><span>Price per unit (USD) *</span><input type="number" min="0.01" step="0.01" value={quotePrice} onChange={(event) => setQuotePrice(event.target.value)} placeholder="e.g. 4.25" /></label><label className="workspace-field"><span>Estimated lead time *</span><input value={quoteLeadTime} onChange={(event) => setQuoteLeadTime(event.target.value)} placeholder="e.g. 35 days" /></label><label className="workspace-field quote-terms-field"><span>Additional terms (optional)</span><textarea value={quoteTerms} onChange={(event) => setQuoteTerms(event.target.value)} rows={3} placeholder="Payment terms, shipping details, or other offer notes" /></label></div>}
+            {dialog.startsWith("Send quotation for ") && <div className="request-form-grid modal-quote-fields"><label className="workspace-field"><span>Price per unit (USD) *</span><input type="number" min="0.01" step="0.01" value={quotePrice} onChange={(event) => setQuotePrice(event.target.value)} placeholder="e.g. 4.25" /></label><label className="workspace-field"><span>Estimated lead time *</span><input type="date" min="2024-01-01" max="2099-12-31" value={quoteLeadTime} onChange={(event) => setQuoteLeadTime(event.target.value)} required /></label><label className="workspace-field quote-terms-field"><span>Additional terms (optional)</span><textarea value={quoteTerms} onChange={(event) => setQuoteTerms(event.target.value)} rows={3} placeholder="Payment terms, shipping details, or other offer notes" /></label></div>}
             {quoteError && dialog.startsWith("Send quotation for ") && <p className="field-error" role="alert">{quoteError}</p>}
-            <div className="modal-actions"><button className="cancel-button" onClick={closeDialog}>{logoutConfirmed ? "Stay here" : "Close"}</button><button className="workspace-primary-button" onClick={handleDialogAction} disabled={quoteSaving}>{logoutConfirmed ? "Log out" : dialog.startsWith("Send quotation for ") ? quoteSaving ? "Sending..." : "Send quotation" : "Got it"}<ArrowRight size={14} /></button></div>
+            <div className="modal-actions">
+              <button className="cancel-button" onClick={closeDialog}>{logoutConfirmed ? "Stay here" : "Close"}</button>
+              {selectedFactory && (
+                <button className="cancel-button" onClick={() => openMessageForFactory(selectedFactory)}>
+                  <MessageSquare size={14} /> Message factory
+                </button>
+              )}
+              <button className="workspace-primary-button" onClick={handleDialogAction} disabled={quoteSaving}>{logoutConfirmed ? "Log out" : dialog.startsWith("Send quotation for ") ? quoteSaving ? "Sending..." : "Send quotation" : "Got it"}<ArrowRight size={14} /></button>
+            </div>
           </section>
         </div>
       )}
