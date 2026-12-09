@@ -3115,7 +3115,15 @@ function FactoryGenericPage({
     }
     return <CapabilitiesPage profile={factoryProfile} onSave={onSaveFactoryProfile} />;
   }
-  if (page === "Production") return <ProductionManagement onContact={onContact} />;
+  if (page === "Production") {
+    return (
+      <ProductionManagement
+        orders={orders}
+        factoryProfile={factoryProfile}
+        onContact={onContact}
+      />
+    );
+  }
   if (page === "Settings" && factoryProfile && onSaveFactoryProfile && onChangeFactoryTheme && onResetFactoryAccount && onDeleteFactoryAccount) {
     return (
       <FactorySettingsPage
@@ -3201,12 +3209,151 @@ function CapabilitiesPage({
   );
 }
 
-function ProductionManagement({ onContact }: { onContact: (title: string) => void }) {
+type ProductionLineReportRow = {
+  id: string;
+  buyer: string;
+  product: string;
+  quantity: string;
+  stage: string;
+  progress: number;
+  status: string;
+  date: string;
+};
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function ProductionManagement({
+  orders = [],
+  factoryProfile,
+  onContact,
+}: {
+  orders?: DashboardOrder[];
+  factoryProfile?: FactoryProfileDetails;
+  onContact: (title: string) => void;
+}) {
+  const [exportMessage, setExportMessage] = useState("");
+
+  const stageLabels = [
+    "Cutting & preparation",
+    "Sewing in progress",
+    "Quality inspection",
+    "Packing & final dispatch",
+  ];
+
+  const liveProductionRows: ProductionLineReportRow[] = orders
+    .filter((o) => o.status !== "CANCELLED")
+    .map((order, idx) => ({
+      id: order.id,
+      buyer: order.buyerName || "Brand Buyer",
+      product: order.product,
+      quantity: order.quantity,
+      stage: order.status === "CONFIRMED" ? stageLabels[idx % stageLabels.length] : "Pre-production scheduling",
+      progress: order.status === "CONFIRMED" ? 35 : 10,
+      status: order.status === "CONFIRMED" ? "In production" : "Awaiting confirmation",
+      date: formatGarmentDate(order.targetDeliveryDate, "Not specified"),
+    }));
+
+  const demoProductionRows: ProductionLineReportRow[] = orderRows.map((row, index) => ({
+    id: row.id,
+    buyer: row.buyer,
+    product: row.product,
+    quantity: row.quantity,
+    stage: stageLabels[index % stageLabels.length],
+    progress: row.progress,
+    status: row.status,
+    date: row.date,
+  }));
+
+  const productionLines = [...liveProductionRows, ...demoProductionRows];
+  const inProductionCount = productionLines.filter((item) => item.progress < 100).length;
+  const factoryTitle = factoryProfile?.companyName?.trim() || "TechGarments Factory";
+
+  function handleExportReport() {
+    if (typeof window === "undefined") return;
+    const headers = [
+      "Order ID",
+      "Factory",
+      "Buyer",
+      "Product",
+      "Quantity",
+      "Production Stage",
+      "Progress (%)",
+      "Status",
+      "Target Delivery",
+    ];
+    const rows = productionLines.map((line) =>
+      [
+        line.id,
+        factoryTitle,
+        line.buyer,
+        line.product,
+        line.quantity,
+        line.stage,
+        line.progress,
+        line.status,
+        line.date,
+      ]
+        .map(escapeCsvCell)
+        .join(","),
+    );
+    const csvContent = [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const safeSlug = factoryTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "factory";
+    const filename = `${safeSlug}-production-report-${todayIso}.csv`;
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setExportMessage(`Exported ${productionLines.length} production lines to ${filename}.`);
+  }
+
   return (
     <>
       <SectionHeading eyebrow="ON THE FLOOR" title="Production management" description="Monitor progress across your active production lines." />
-      <div className="workspace-stats compact-stats"><article className="workspace-stat-card"><span className="stat-label">In production</span><div className="stat-value-line"><strong>7</strong></div><span className="stat-card-note">Active order lines</span></article><article className="workspace-stat-card"><span className="stat-label">On schedule</span><div className="stat-value-line"><strong>86%</strong></div><span className="stat-card-note">Across active orders</span></article><article className="workspace-stat-card"><span className="stat-label">Due this month</span><div className="stat-value-line"><strong>2</strong></div><span className="stat-card-note">Next: Nov 20</span></article><article className="workspace-stat-card"><span className="stat-label">Units in progress</span><div className="stat-value-line"><strong>18.6k</strong></div><span className="stat-card-note">Across 4 production lines</span></article></div>
-      <section className="workspace-panel"><SectionHeading title="Active production lines" action="Export report" onAction={() => onContact("Production report exported")} /><div className="production-lines">{orderRows.map((order, index) => <article className="production-line" key={order.id}><span className={`line-icon line-${index + 1}`}><Shirt size={17} /></span><div className="production-line-info"><div><strong>{order.product}</strong><span>{order.id} <i>·</i> {order.quantity}</span></div><ProgressBar value={order.progress} label={["Cutting & preparation", "Sewing in progress", "Quality inspection"][index]} /></div><div className="production-line-date"><small>Delivery</small><b>{order.date}</b></div><button className="icon-quiet" onClick={() => onContact(order.id)} aria-label={`More options for ${order.id}`}><MoreHorizontal size={19} /></button></article>)}</div></section>
+      {exportMessage && (
+        <div className="profile-save-message" role="status">
+          <CheckCircle2 size={16} />
+          <span>{exportMessage}</span>
+        </div>
+      )}
+      <div className="workspace-stats compact-stats">
+        <article className="workspace-stat-card"><span className="stat-label">In production</span><div className="stat-value-line"><strong>{inProductionCount}</strong></div><span className="stat-card-note">Active order lines</span></article>
+        <article className="workspace-stat-card"><span className="stat-label">On schedule</span><div className="stat-value-line"><strong>86%</strong></div><span className="stat-card-note">Across active orders</span></article>
+        <article className="workspace-stat-card"><span className="stat-label">Due this month</span><div className="stat-value-line"><strong>{Math.min(2, productionLines.length)}</strong></div><span className="stat-card-note">Next: {productionLines[0]?.date || "Nov 20"}</span></article>
+        <article className="workspace-stat-card"><span className="stat-label">Tracked lines</span><div className="stat-value-line"><strong>{productionLines.length}</strong></div><span className="stat-card-note">Ready for CSV export</span></article>
+      </div>
+      <section className="workspace-panel">
+        <SectionHeading title="Active production lines" action="Export report" onAction={handleExportReport} />
+        <div className="production-lines">
+          {productionLines.map((order, index) => (
+            <article className="production-line" key={`${order.id}-${index}`}>
+              <span className={`line-icon line-${(index % 3) + 1}`}><Shirt size={17} /></span>
+              <div className="production-line-info">
+                <div><strong>{order.product}</strong><span>{order.id} <i>·</i> {order.buyer} <i>·</i> {order.quantity}</span></div>
+                <ProgressBar value={order.progress} label={order.stage} />
+              </div>
+              <div className="production-line-date"><small>Delivery</small><b>{order.date}</b></div>
+              <button type="button" className="icon-quiet" onClick={() => onContact(order.id)} aria-label={`More options for ${order.id}`}><MoreHorizontal size={19} /></button>
+            </article>
+          ))}
+        </div>
+      </section>
     </>
   );
 }
